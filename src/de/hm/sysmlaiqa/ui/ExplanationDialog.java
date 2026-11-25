@@ -23,6 +23,10 @@ import com.nomagic.magicdraw.core.Project;
 import com.nomagic.uml2.ext.magicdraw.classes.mdkernel.Element;
 import com.nomagic.uml2.ext.magicdraw.classes.mdkernel.NamedElement;
 import de.hm.sysmlaiqa.api.AskSettings;
+import de.hm.sysmlaiqa.api.ChangeScenario;
+import de.hm.sysmlaiqa.api.ImpactResult;
+import de.hm.sysmlaiqa.api.OllamaExplanationService;
+import de.hm.sysmlaiqa.api.PromptLoader;
 import de.hm.sysmlaiqa.api.Evaluation;
 import de.hm.sysmlaiqa.api.EvaluationLog;
 import de.hm.sysmlaiqa.api.EvaluationRecord;
@@ -66,7 +70,34 @@ public class ExplanationDialog extends JFrame {
     private long quickSeed = System.nanoTime();
     private volatile ModelIndex modelIndex;
     private JComboBox<String> thinkingBox;
-    private final GeminiExplanationService apiService = new GeminiExplanationService();
+    private final GeminiExplanationService geminiService = new GeminiExplanationService();
+    private final OllamaExplanationService ollamaService = new OllamaExplanationService();
+    static final String PROVIDER_GEMINI_LABEL = "Google Gemini (cloud)";
+    static final String PROVIDER_OLLAMA_LABEL = "Ollama (local)";
+    static final String TASK_IMPACT_LABEL = "Impact analysis";
+    static final String TASK_QA_LABEL = "Free question";
+    private JComboBox<String> providerBox;
+    private JComboBox<String> taskBox;
+    private Object lastProvider;
+    // Änderungsszenario (US_08)
+    private JPanel scenarioPanel;
+    private JTextField scenarioIdField;
+    private JLabel scenarioInfoLabel;
+    private JComboBox<String> changeTypeBox;
+    private JTextField newValueField;
+    private Element scenarioElement;          // aus CATIA übernommenes Element (null = Kennung von Hand eingetragen)
+    private String scenarioAutoId = "";       // zuletzt automatisch eingetragene Kennung
+    // System-Prompt im Hauptfenster (SYS-REQ_US_09_01)
+    private JTextArea systemPromptArea;
+    private JLabel systemPromptSourceLabel;
+    private String systemPromptLoaded = "";
+    private String systemPromptKey = "";      // Format|Aufgabe der angezeigten Fassung
+    private JLabel promptLabel;
+    private JButton defaultPromptBtn;
+    // Eingabelimit des zuletzt geprüften Modells (SYS-REQ_US_15_02)
+    private volatile int inputLimit = -1;
+    private volatile String inputLimitModel = "";
+    private int capabilityGeneration = 0;
     private final Preferences prefs = Preferences.userNodeForPackage(SysmlAiQaPlugin.class);
 
     // Einstellungen
@@ -140,7 +171,8 @@ public class ExplanationDialog extends JFrame {
         buildUI();
         loadSettings();
         fitToScreen();
-        apiService.setStatusListener(this::showLiveStatus);
+        geminiService.setStatusListener(this::showLiveStatus);
+        ollamaService.setStatusListener(this::showLiveStatus);
         keepAboveCatia();
         addMessage("System", "Choose the <b>context</b> and the <b>format</b> above, then click <b>Export model</b>. "
                 + "The model is only exported from CATIA when you click the button.");
@@ -247,7 +279,8 @@ public class ExplanationDialog extends JFrame {
     public void dispose() {
         Frame catia = catiaMainFrame();
         if (catia != null && catiaFocusListener != null) catia.removeWindowFocusListener(catiaFocusListener);
-        apiService.setStatusListener(null);
+        geminiService.setStatusListener(null);
+        ollamaService.setStatusListener(null);
         if (getExtendedState() == Frame.NORMAL) {   // maximiert/minimiert: letzte normale Größe behalten
             Rectangle b = getBounds();
             prefs.putInt(BOUNDS_PREF + "x", b.x);
@@ -256,8 +289,9 @@ public class ExplanationDialog extends JFrame {
             prefs.putInt(BOUNDS_PREF + "h", b.height);
         }
         cancelRequested = true; // laufenden Testlauf beim Schließen beenden
-        apiService.cancel();    // ... und die gerade laufende Anfrage auch
-        apiService.discardUploadedModel(); // Upload bei Google löschen (läuft sonst nach 60 min ab)
+        geminiService.cancel();    // ... und die gerade laufende Anfrage auch
+        ollamaService.cancel();
+        geminiService.discardUploadedModel(); // Upload bei Google löschen (läuft sonst nach 60 min ab)
         super.dispose();
     }
 
@@ -275,8 +309,12 @@ public class ExplanationDialog extends JFrame {
         settings.add(createHeader());
         settings.add(Box.createVerticalStrut(6));
         settings.add(createSettingsPanel());
+        settings.add(Box.createVerticalStrut(6));
+        settings.add(createScenarioPanel());
         settingsBlock = settings;
         top.add(settings);
+        top.add(Box.createVerticalStrut(6));
+        top.add(createSystemPromptPanel());
         top.add(Box.createVerticalStrut(6));
         top.add(createQuickQuestionPanel());
         // Einstellungen scrollbar, damit das Fenster auch auf kleinen Bildschirmen passt
@@ -320,7 +358,7 @@ public class ExplanationDialog extends JFrame {
 
     private JComponent createHeader() {
         JPanel header = new JPanel(new BorderLayout());
-        JLabel title = new JLabel("Ask the AI about your SysML model");
+        JLabel title = new JLabel("AI impact analysis of your SysML model");
         title.setFont(title.getFont().deriveFont(Font.BOLD, 16f));
         header.add(title, BorderLayout.NORTH);
 
@@ -348,13 +386,22 @@ public class ExplanationDialog extends JFrame {
         c.fill = GridBagConstraints.HORIZONTAL;
         c.anchor = GridBagConstraints.WEST;
 
-        // Zeile 0: KI-Modell + Denktiefe
+        // Zeile 0: Anbieter + Aufgabe
+        providerBox = new JComboBox<>(new String[]{PROVIDER_GEMINI_LABEL, PROVIDER_OLLAMA_LABEL});
+        providerBox.setToolTipText("<html>Which LLM answers: Google Gemini (cloud, API key) or a local model via Ollama.<br>"
+                + "Address, context window and timeout of Ollama: <b>Settings…</b></html>");
+        taskBox = new JComboBox<>(new String[]{TASK_IMPACT_LABEL, TASK_QA_LABEL});
+        taskBox.setToolTipText("<html><b>Impact analysis</b>: describe a change (element, type of change, new value); the LLM returns<br>"
+                + "the affected elements as JSON, which is checked and logged.<br><b>Free question</b>: ask anything about the model (as before).</html>");
+        addRow(p, c, 0, "Provider:", providerBox, "Task:", taskBox);
+
+        // Zeile 1: KI-Modell + Denktiefe
         modelBox = new JComboBox<>();
         modelBox.setEditable(true);
-        modelBox.setToolTipText("Gemini model ID. Pick one or type any model ID. 'Refresh' loads all models available for your API key.");
+        modelBox.setToolTipText("Model ID. Pick one or type any model ID. 'Refresh' loads the models of the provider.");
         modelBox.addActionListener(e -> saveSettings());
         JButton refreshBtn = new JButton("Refresh");
-        refreshBtn.setToolTipText("Load the list of models available for your API key.");
+        refreshBtn.setToolTipText("Load the list of models available from the provider (Gemini: for your API key; Ollama: installed models).");
         refreshBtn.addActionListener(e -> refreshModels(refreshBtn));
         JPanel modelRow = new JPanel(new BorderLayout(4, 0));
         modelRow.add(modelBox, BorderLayout.CENTER);
@@ -398,14 +445,16 @@ public class ExplanationDialog extends JFrame {
         scopeRow.add(scopeButtons, BorderLayout.EAST);
         temperatureSpinner = new JSpinner(new SpinnerNumberModel(0.0, 0.0, 2.0, 0.1));
         temperatureSpinner.setToolTipText("0 = most deterministic (recommended for evaluation). Higher = more varied answers.");
+        temperatureSpinner.setEditor(new JSpinner.NumberEditor(temperatureSpinner, "0.0##"));   // zeigt bis zu 3 Nachkommastellen
         temperatureSpinner.addChangeListener(e -> saveSettings());
+        installTemperatureCheck();
         thinkingBox = new JComboBox<>(new String[]{"Model default", "Minimal", "Low", "Medium", "High"});
         thinkingBox.setToolTipText("<html>How much the AI \"thinks\" before answering. Less thinking = faster answers,<br>"
                 + "but possibly worse reasoning about indirect links. Keep it constant within an experiment<br>"
                 + "(it is logged). Not every model supports every level – then the model default is used.</html>");
         thinkingBox.addActionListener(e -> saveSettings());
-        addRow(p, c, 0, "AI model:", modelRow, "Thinking:", thinkingBox);
-        addRow(p, c, 1, "Context:", scopeRow, "Temperature:", temperatureSpinner);
+        addRow(p, c, 1, "AI model:", modelRow, "Thinking:", thinkingBox);
+        addRow(p, c, 2, "Context:", scopeRow, "Temperature:", temperatureSpinner);
 
         // Zeile 2: Format + Kontexttiefe + Max Tokens
         formatBox = new JComboBox<>(new String[]{FORMAT_V1_LABEL, FORMAT_NATIVE_LABEL});
@@ -442,8 +491,8 @@ public class ExplanationDialog extends JFrame {
 
         // Zeile 3: Optionen
         groundingBox = new JCheckBox("Grounding");
-        groundingBox.setToolTipText("Google Search grounding. Off for evaluation: answers should come from the model only. "
-                + "Not every model supports it on the free tier.");
+        groundingBox.setToolTipText("<html>Google Search grounding. Off for evaluation: answers should come from the model only.<br>"
+                + "Only Google Gemini (at most 5,000 grounded requests per month); not available with Ollama.</html>");
         freshChatBox = new JCheckBox("New chat per question");
         freshChatBox.setToolTipText("On: every question is answered independently (recommended for tests). Off: follow-up questions keep the conversation.");
         fallbackBox = new JCheckBox("Fallback model");
@@ -466,8 +515,8 @@ public class ExplanationDialog extends JFrame {
         maxTokensSpinner = new JSpinner(new SpinnerNumberModel(8192, 256, 65536, 256));
         maxTokensSpinner.setToolTipText("Maximum length of the answer (incl. internal reasoning of thinking models).");
         maxTokensSpinner.addChangeListener(e -> saveSettings());
-        addRow(p, c, 2, "Format:", formatRow, "Max tokens:", maxTokensSpinner);
-        addRow(p, c, 3, "Options:", checks, null, null);
+        addRow(p, c, 3, "Format:", formatRow, "Max tokens:", maxTokensSpinner);
+        addRow(p, c, 4, "Options:", checks, null, null);
 
         // Zeile 3: Evaluation – ID-Check, Testlauf, Wiederholungen
         requireIdsBox = new JCheckBox("Cite element IDs (hallucination check)");
@@ -488,7 +537,7 @@ public class ExplanationDialog extends JFrame {
         repetitionsSpinner = new JSpinner(new SpinnerNumberModel(1, 1, 20, 1));
         repetitionsSpinner.setToolTipText("How often each question is asked (each time in a new chat). >1 shows how consistent the answers are.");
         repetitionsSpinner.addChangeListener(e -> saveSettings());
-        addRow(p, c, 4, "Evaluation:", evalRow, "Repetitions:", repetitionsSpinner);
+        addRow(p, c, 5, "Evaluation:", evalRow, "Repetitions:", repetitionsSpinner);
 
         // Zeile 5: Status + Buttons
         exportStatusLabel = new JLabel("Not exported yet – click 'Export model'.");
@@ -509,28 +558,22 @@ public class ExplanationDialog extends JFrame {
         JButton requestBtn = new JButton("Show request…");
         requestBtn.setToolTipText("Shows exactly what the next question sends to the AI (system prompt, model data, chat, question) and lets you save it.");
         requestBtn.addActionListener(e -> showRequest());
-        JButton promptBtn = new JButton("System prompt…");
-        promptBtn.setToolTipText("View and edit the system prompt that is sent with every request.");
-        promptBtn.addActionListener(e -> new SystemPromptDialog(this, GeminiExplanationService.getBaseDirectory(),
-                currentFormat(), () -> addMessage("System", "System prompt saved. It is used from the next question on "
-                + "(the model is uploaded again automatically).")).setVisible(true));
-        JButton apiKeyBtn = new JButton("API key…");
-        apiKeyBtn.addActionListener(e -> new SettingsDialog().setVisible(true));
+        JButton apiKeyBtn = new JButton("Settings…");
+        apiKeyBtn.setToolTipText("Gemini API key, Ollama address and context window, timeout, log folder.");
+        apiKeyBtn.addActionListener(e -> new SettingsDialog(this::settingsSaved).setVisible(true));
         JButton logBtn = new JButton("Open results");
-        logBtn.setToolTipText("Opens the results folder (log, test runs, archived prompts and exports): "
-                + EvaluationLog.getBaseDir().getAbsolutePath());
+        logBtn.setToolTipText("Opens the results folder (JSON logs, CSV/Excel log, test runs, archive). Folder: see Settings….");
         logBtn.addActionListener(e -> openResultsFolder());
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         buttons.add(exportBtn);
         buttons.add(requestBtn);
-        buttons.add(promptBtn);
         buttons.add(apiKeyBtn);
         buttons.add(logBtn);
 
-        c.gridy = 5; c.gridx = 0; c.gridwidth = 4; c.weightx = 1;
+        c.gridy = 6; c.gridx = 0; c.gridwidth = 4; c.weightx = 1;
         p.add(exportStatusLabel, c);
         c.gridwidth = 1;
-        c.gridy = 6; c.gridx = 0; c.gridwidth = 4; c.weightx = 1;
+        c.gridy = 7; c.gridx = 0; c.gridwidth = 4; c.weightx = 1;
         p.add(buttons, c);
         c.gridwidth = 1;
 
@@ -564,7 +607,24 @@ public class ExplanationDialog extends JFrame {
         relationDepthSpinner.addChangeListener(depthListener);
         siblingDepthSpinner.addChangeListener(depthListener);
         modelBox.addActionListener(e -> {
-            if (!loading && export != null) countTokensAsync();
+            if (loading) return;
+            updateCapabilities();
+            if (export != null) countTokensAsync();
+        });
+        providerBox.addActionListener(e -> {
+            if (loading) return;
+            if (busy) {   // während einer Anfrage nicht wechseln
+                loading = true;
+                providerBox.setSelectedItem(lastProvider);
+                loading = false;
+                return;
+            }
+            switchProvider();
+        });
+        taskBox.addActionListener(e -> {
+            if (loading || busy) return;
+            saveSettings();
+            switchTask();
         });
         return p;
     }
@@ -576,6 +636,362 @@ public class ExplanationDialog extends JFrame {
         if (l2 == null) return;
         c.gridx = 2; c.weightx = 0; p.add(new JLabel(l2), c);
         c.gridx = 3; c.weightx = 0.3; p.add(comp2, c);
+    }
+
+    /**
+     * Änderungsszenario (US_08): Element (aus der CATIA-Selektion oder von Hand), Art der Änderung, optional neuer Wert.
+     * Nur bei Task "Impact analysis" sichtbar.
+     */
+    private JComponent createScenarioPanel() {
+        scenarioPanel = new JPanel(new GridBagLayout());
+        scenarioPanel.setBorder(BorderFactory.createTitledBorder(BorderFactory.createEtchedBorder(), "Change scenario",
+                TitledBorder.LEFT, TitledBorder.TOP));
+        scenarioPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        GridBagConstraints c = new GridBagConstraints();
+        c.insets = new Insets(3, 5, 3, 5);
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.anchor = GridBagConstraints.WEST;
+
+        scenarioIdField = new JTextField();
+        scenarioIdField.setToolTipText("<html>Identifier of the changed element, as in the export: SysML v1 = CATIA element ID,<br>"
+                + "SysML v2 = qualified name. Filled by 'Use CATIA selection'; can also be typed.</html>");
+        scenarioIdField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { updateScenarioInfo(); }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { updateScenarioInfo(); }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { updateScenarioInfo(); }
+        });
+        JButton takeBtn = new JButton("Use CATIA selection");
+        takeBtn.setToolTipText("Takes the element selected in CATIA (containment tree, diagram or table row) as the changed element.");
+        takeBtn.addActionListener(e -> useSelectionForScenario());
+        JPanel idRow = new JPanel(new BorderLayout(4, 0));
+        idRow.add(scenarioIdField, BorderLayout.CENTER);
+        idRow.add(takeBtn, BorderLayout.EAST);
+        scenarioInfoLabel = new JLabel(" ");
+        scenarioInfoLabel.setForeground(Color.DARK_GRAY);
+
+        changeTypeBox = new JComboBox<>(ChangeScenario.CHANGE_TYPES);
+        changeTypeBox.setToolTipText("Type of change that is analysed.");
+        newValueField = new JTextField();
+        newValueField.setToolTipText("Optional: the new requirement text or attribute value. Leave empty to analyse without a new value.");
+        changeTypeBox.addActionListener(e -> {
+            boolean deleted = ChangeScenario.ELEMENT_DELETED.equals(changeTypeBox.getSelectedItem());
+            newValueField.setEnabled(!deleted);
+            if (!loading) prefs.put(SysmlAiQaPlugin.CHANGE_TYPE_PREF, String.valueOf(changeTypeBox.getSelectedItem()));
+        });
+
+        c.gridy = 0; c.gridx = 0; c.weightx = 0; scenarioPanel.add(new JLabel("Changed element:"), c);
+        c.gridx = 1; c.weightx = 1; c.gridwidth = 3; scenarioPanel.add(idRow, c);
+        c.gridy = 1; c.gridx = 1; scenarioPanel.add(scenarioInfoLabel, c);
+        c.gridwidth = 1;
+        c.gridy = 2; c.gridx = 0; c.weightx = 0; scenarioPanel.add(new JLabel("Type of change:"), c);
+        c.gridx = 1; c.weightx = 0.3; scenarioPanel.add(changeTypeBox, c);
+        c.gridx = 2; c.weightx = 0; scenarioPanel.add(new JLabel("New value (optional):"), c);
+        c.gridx = 3; c.weightx = 0.7; scenarioPanel.add(newValueField, c);
+        return scenarioPanel;
+    }
+
+    /** System-Prompt im Hauptfenster, editierbar (SYS-REQ_US_09_01); vorbelegt mit der Standardfassung (SYS-REQ_US_09_02). */
+    private JComponent createSystemPromptPanel() {
+        JPanel p = new JPanel(new BorderLayout(4, 4));
+        p.setBorder(BorderFactory.createTitledBorder(BorderFactory.createEtchedBorder(),
+                "System prompt (sent with every request; edits are saved when you send)", TitledBorder.LEFT, TitledBorder.TOP));
+        p.setAlignmentX(Component.LEFT_ALIGNMENT);
+        systemPromptArea = new JTextArea(6, 40);
+        systemPromptArea.setLineWrap(true);
+        systemPromptArea.setWrapStyleWord(true);
+        systemPromptArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
+        systemPromptArea.addFocusListener(new java.awt.event.FocusAdapter() {
+            @Override public void focusLost(java.awt.event.FocusEvent e) { commitSystemPrompt(false); }
+        });
+        JScrollPane sp = new JScrollPane(systemPromptArea);
+        sp.setPreferredSize(new Dimension(200, 110));
+        p.add(sp, BorderLayout.CENTER);
+        systemPromptSourceLabel = new JLabel(" ");
+        systemPromptSourceLabel.setForeground(Color.GRAY);
+        JButton reset = new JButton("Reset to default");
+        reset.setToolTipText("Deletes your own version of this system prompt; the default is used again.");
+        reset.addActionListener(e -> {
+            if (JOptionPane.showConfirmDialog(this, "Delete your own version of this system prompt and use the default again?",
+                    "System prompt", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+            if (!PromptLoader.resetCustom(currentFormat(), currentTask())) {
+                addMessage("System", "⚠ Could not delete " + escapeHtml(PromptLoader.customFile(currentFormat(), currentTask()).getPath()));
+            }
+            systemPromptKey = "";
+            loadSystemPrompt();
+        });
+        JPanel south = new JPanel(new BorderLayout(6, 0));
+        south.add(systemPromptSourceLabel, BorderLayout.CENTER);
+        south.add(reset, BorderLayout.EAST);
+        p.add(south, BorderLayout.SOUTH);
+        return p;
+    }
+
+    /** Zeigt die System-Prompt-Vorlage für Format und Aufgabe (mit Platzhaltern, wie gespeichert). */
+    private void loadSystemPrompt() {
+        if (systemPromptArea == null) return;
+        String key = currentFormat() + "|" + currentTask();
+        if (key.equals(systemPromptKey)) return;
+        PromptLoader.Template t = PromptLoader.loadTemplate(GeminiExplanationService.getBaseDirectory(), currentFormat(), currentTask());
+        systemPromptLoaded = t.text.replace("\r\n", "\n");
+        systemPromptKey = key;
+        systemPromptArea.setText(systemPromptLoaded);
+        systemPromptArea.setCaretPosition(0);
+        String src;
+        switch (t.source) {
+            case PromptLoader.SOURCE_CUSTOM: src = "your own version (" + t.file.getAbsolutePath() + ")"; break;
+            case PromptLoader.SOURCE_INSTALLED: src = "installed file (" + t.file.getAbsolutePath() + ")"; break;
+            default: src = "default"; break;
+        }
+        systemPromptSourceLabel.setText("<html>" + escapeHtml((isImpactTask() ? "Impact analysis" : "Free question") + ", "
+                + (ModelExport.FORMAT_V2_NATIVE.equals(currentFormat()) ? "SysML v2" : "SysML v1") + " · used: " + src)
+                + (isImpactTask() ? "" : " · <i>{idInstruction}</i> = ID instruction when 'Cite element IDs' is on") + "</html>");
+    }
+
+    /**
+     * Speichert eine geänderte Fassung als eigene Datei (wird mit Prüfsumme archiviert und im Log genannt).
+     * @return false, wenn nicht gespeichert werden konnte (dann nicht senden)
+     */
+    private boolean commitSystemPrompt(boolean showErrors) {
+        if (systemPromptArea == null || systemPromptKey.isEmpty()) return true;
+        String text = systemPromptArea.getText().replace("\r\n", "\n");
+        if (text.equals(systemPromptLoaded)) return true;
+        if (text.isBlank()) {
+            if (showErrors) addMessage("System", "⚠ The system prompt must not be empty. Use <b>Reset to default</b> instead.");
+            return false;
+        }
+        String[] k = systemPromptKey.split("\\|");
+        try {
+            PromptLoader.saveCustom(k[0], k[1], text);
+            systemPromptKey = "";
+            loadSystemPrompt();
+            addMessage("System", "System prompt saved as your own version. It is used from the next request on.");
+            return true;
+        } catch (Exception ex) {
+            if (showErrors) addMessage("System", "⚠ Could not save the system prompt: " + escapeHtml(ex.getMessage()));
+            return false;
+        }
+    }
+
+    /** Kennung eines CATIA-Elements in der Form des Exports (SYS-REQ_US_05_01/02). */
+    private String scenarioIdFor(Element el) {
+        if (el == null) return "";
+        boolean v2 = (export != null && export.isNative()) || isNativeFormat();
+        if (!v2) return el.getID();
+        String q = el instanceof NamedElement ? ((NamedElement) el).getQualifiedName() : null;
+        if (q == null || q.isEmpty()) return el.getID();
+        // CATIA nennt den Wurzelknoten mit; im SysML-v2-Export beginnt der qualifizierte Name meist ein oder zwei Ebenen tiefer
+        if (export != null && export.isNative()) {
+            String cand = q;
+            while (true) {
+                if (export.knownIds.contains(cand)) return cand;
+                int i = cand.indexOf("::");
+                if (i < 0) break;
+                cand = cand.substring(i + 2);
+            }
+        }
+        return q;
+    }
+
+    private void useSelectionForScenario() {
+        Element el = null;
+        try {
+            el = ShowExplanationAction.currentSelection();
+        } catch (Throwable t) {
+            logInfo("Could not read the selection: " + t);
+        }
+        if (el == null) {
+            addMessage("System", "No element selected in CATIA. Click the changed element in the containment tree, a diagram "
+                    + "or a table row, then click <b>Use CATIA selection</b> again.");
+            return;
+        }
+        setScenarioElement(el);
+    }
+
+    private void setScenarioElement(Element el) {
+        scenarioElement = el;
+        scenarioAutoId = scenarioIdFor(el);
+        scenarioIdField.setText(scenarioAutoId);
+        scenarioIdField.setCaretPosition(0);
+    }
+
+    /** Zeigt Name und Typ des Elements und ob die Kennung im aktuellen Export vorkommt. */
+    private void updateScenarioInfo() {
+        if (scenarioInfoLabel == null) return;
+        String id = scenarioIdField.getText().trim();
+        if (id.isEmpty()) {
+            scenarioInfoLabel.setForeground(Color.GRAY);
+            scenarioInfoLabel.setText("Select the changed element in CATIA and click 'Use CATIA selection'.");
+            return;
+        }
+        String[] nt = scenarioNameType(id);
+        String info = (nt[0].isEmpty() ? "" : nt[0]) + (nt[1].isEmpty() ? "" : " [" + nt[1] + "]");
+        if (export == null) {
+            scenarioInfoLabel.setForeground(Color.DARK_GRAY);
+            scenarioInfoLabel.setText(info.isEmpty() ? " " : info);
+        } else if (export.knownIds.contains(id)) {
+            scenarioInfoLabel.setForeground(new Color(0x1E, 0x7B, 0x34));
+            scenarioInfoLabel.setText((info.isEmpty() ? "" : info + " · ") + "found in the exported model");
+        } else {
+            scenarioInfoLabel.setForeground(new Color(0xB0, 0x00, 0x20));
+            scenarioInfoLabel.setText((info.isEmpty() ? "" : info + " · ") + "not found in the exported model – check the identifier or export again");
+        }
+    }
+
+    /** {Name, Typ} zur Kennung: vom übernommenen CATIA-Element, sonst aus dem Export (leer, wenn unbekannt). */
+    private String[] scenarioNameType(String id) {
+        if (scenarioElement != null && id.equals(scenarioIdFor(scenarioElement))) {
+            String n = scenarioElement instanceof NamedElement ? ((NamedElement) scenarioElement).getName() : "";
+            return new String[]{n == null ? "" : n.trim(), scenarioElement.getHumanType()};
+        }
+        ModelExport ex = export;
+        if (ex != null && ex.namesById.containsKey(id)) return new String[]{ex.namesById.get(id).trim(), ""};
+        return new String[]{"", ""};
+    }
+
+    /** Szenario aus den Feldern (null, wenn kein Element angegeben ist). */
+    private ChangeScenario buildScenario() {
+        String id = scenarioIdField.getText().trim();
+        if (id.isEmpty()) return null;
+        ChangeScenario sc = new ChangeScenario();
+        sc.elementId = id;
+        String[] nt = scenarioNameType(id);
+        sc.elementName = nt[0];
+        sc.elementType = nt[1];
+        sc.changeType = String.valueOf(changeTypeBox.getSelectedItem());
+        sc.newValue = newValueField.isEnabled() ? newValueField.getText().trim() : "";
+        return sc;
+    }
+
+    /** Aufgabe gewechselt: Szenario bzw. Schnellfragen zeigen, Prompt und System-Prompt umstellen. */
+    private void switchTask() {
+        commitSystemPrompt(false);
+        boolean impact = isImpactTask();
+        String text = inputArea.getText().trim();
+        if (impact && text.isEmpty()) {
+            inputArea.setText(prefs.get(SysmlAiQaPlugin.IMPACT_PROMPT_PREF, PromptLoader.DEFAULT_IMPACT_PROMPT));
+        } else if (!impact && text.equals(prefs.get(SysmlAiQaPlugin.IMPACT_PROMPT_PREF, PromptLoader.DEFAULT_IMPACT_PROMPT).trim())) {
+            inputArea.setText("");
+        }
+        svc().resetConversation();
+        systemPromptKey = "";
+        loadSystemPrompt();
+        updateControls();
+        SwingUtilities.invokeLater(this::fitDivider);
+    }
+
+    /** Anbieter gewechselt: Modellliste des Anbieters laden, Fähigkeiten (Thinking, Grounding, Temperatur) anpassen. */
+    private void switchProvider() {
+        boolean ollama = isOllama();
+        lastProvider = providerBox.getSelectedItem();
+        prefs.put(SysmlAiQaPlugin.PROVIDER_PREF, ollama ? AskSettings.PROVIDER_OLLAMA : AskSettings.PROVIDER_GEMINI);
+        String model = prefs.get(modelPrefKey(), ollama ? OllamaExplanationService.DEFAULT_MODEL : GeminiExplanationService.DEFAULT_MODELS[0]);
+        loading = true;
+        modelBox.removeAllItems();
+        for (String m : defaultModelList(model)) modelBox.addItem(m);
+        modelBox.setSelectedItem(model);
+        // Grounding gibt es nur bei Gemini; der gespeicherte Wert bleibt für die Rückkehr zu Gemini erhalten
+        groundingBox.setSelected(!ollama && prefs.getBoolean(SysmlAiQaPlugin.GROUNDING_PREF, false));
+        loading = false;
+        geminiService.resetConversation();
+        ollamaService.resetConversation();
+        addMessage("System", "Provider: <b>" + escapeHtml(String.valueOf(providerBox.getSelectedItem())) + "</b>"
+                + (ollama ? " at " + escapeHtml(OllamaExplanationService.baseUrl()) + " (change under <b>Settings…</b>)." : "."));
+        updateCapabilities();
+        updateControls();
+        if (ollama) refreshModels(null);
+        if (export != null) countTokensAsync();
+    }
+
+    /** Nach "Settings…": Adresse/Kontextfenster können sich geändert haben. */
+    private void settingsSaved() {
+        addMessage("System", "Settings saved. Logs: " + escapeHtml(EvaluationLog.getBaseDir().getAbsolutePath()));
+        if (isOllama()) refreshModels(null);
+        updateCapabilities();
+        if (export != null) countTokensAsync();
+    }
+
+    /**
+     * Sperrt, was der Anbieter bzw. das Modell nicht kann (SYS-REQ_US_07_01/02, SYS-REQ_US_10_02):
+     * Grounding nur bei Gemini, Thinking nur bei Modellen mit Thinking, Temperatur im Bereich des Anbieters.
+     */
+    private void updateCapabilities() {
+        final ExplanationService service = svc();
+        final String model = currentModel();
+        double[] range = service.temperatureRange();
+        SpinnerNumberModel tm = (SpinnerNumberModel) temperatureSpinner.getModel();
+        tm.setMinimum(range[0]);
+        tm.setMaximum(range[1]);
+        temperatureSpinner.setToolTipText(String.format("0 = most deterministic (recommended for evaluation). Allowed for %s: %.1f – %.1f.",
+                service.providerLabel(), range[0], range[1]));
+        boolean grounding = service.supportsGrounding();
+        groundingBox.setEnabled(grounding && !busy);
+        if (!grounding) groundingBox.setSelected(false);
+        final int gen = ++capabilityGeneration;
+        thinkingBox.setEnabled(false);
+        thinkingBox.setToolTipText("Checking whether " + model + " supports thinking …");
+        new SwingWorker<Boolean, Void>() {
+            @Override
+            protected Boolean doInBackground() {
+                return service.supportsThinking(model);
+            }
+
+            @Override
+            protected void done() {
+                if (gen != capabilityGeneration) return;
+                boolean ok = false;
+                try { ok = get(); } catch (Exception ignored) { }
+                loading = true;
+                if (ok) {
+                    thinkingBox.setSelectedItem(prefs.get(SysmlAiQaPlugin.THINKING_PREF, "Model default"));
+                    thinkingBox.setToolTipText("<html>How much the AI \"thinks\" before answering. Less thinking = faster answers,<br>"
+                            + "but possibly worse reasoning about indirect links. Keep it constant within an experiment (it is logged).</html>");
+                } else {
+                    thinkingBox.setSelectedItem("Model default");
+                    thinkingBox.setToolTipText(escapeHtml(model) + " does not support thinking settings (or the provider is not reachable).");
+                }
+                loading = false;
+                thinkingBox.setEnabled(ok && !busy);
+            }
+        }.execute();
+    }
+
+    /** SYS-REQ_US_07_01: Werte außerhalb des zulässigen Bereichs werden abgewiesen (mit Meldung), Grenzwerte angenommen. */
+    private void installTemperatureCheck() {
+        JComponent editor = temperatureSpinner.getEditor();
+        if (!(editor instanceof JSpinner.DefaultEditor)) return;
+        JFormattedTextField tf = ((JSpinner.DefaultEditor) editor).getTextField();
+        tf.setInputVerifier(new InputVerifier() {
+            @Override
+            public boolean verify(JComponent input) {
+                String t = tf.getText().trim().replace(',', '.');
+                SpinnerNumberModel m = (SpinnerNumberModel) temperatureSpinner.getModel();
+                double min = ((Number) m.getMinimum()).doubleValue(), max = ((Number) m.getMaximum()).doubleValue();
+                try {
+                    double v = Double.parseDouble(t);
+                    if (v >= min && v <= max) return true;
+                } catch (NumberFormatException ignored) { }
+                Toolkit.getDefaultToolkit().beep();
+                addMessage("System", String.format("⚠ Temperature \"%s\" rejected: allowed for %s is %.1f – %.1f.",
+                        escapeHtml(t), escapeHtml(svc().providerLabel()), min, max));
+                tf.setValue(temperatureSpinner.getValue());
+                return true;   // Feld zurückgesetzt, Fokus darf wechseln
+            }
+        });
+    }
+
+    /**
+     * SYS-REQ_US_15_02: Meldung, wenn die Modelldaten das Eingabelimit des Modells überschreiten (dann wird nicht gesendet);
+     * null, wenn sie passen oder das Limit unbekannt ist.
+     */
+    private String tokenLimitProblem(ModelExport ex, String model) {
+        if (ex == null || inputLimit <= 0 || !model.equals(inputLimitModel)) return null;
+        boolean exact = ex.exactTokens >= 0 && model.equals(ex.exactTokensModel);
+        long tokens = exact ? ex.exactTokens : ex.approxTokens();
+        if (tokens <= inputLimit) return null;
+        return String.format("Not sent: the model data has %s%,d tokens, the input limit of %s is %,d tokens%s. "
+                        + "Choose a smaller context (selected packages or element surroundings), another model%s.",
+                exact ? "" : "about ", tokens, model, inputLimit, isOllama() ? " (context window, see Settings…)" : "",
+                isOllama() ? " or a larger context window under Settings…" : "");
     }
 
     private JComponent createQuickQuestionPanel() {
@@ -654,7 +1070,7 @@ public class ExplanationDialog extends JFrame {
         newChatBtn.setToolTipText("Clear the conversation (the model data stays loaded).");
         newChatBtn.addActionListener(e -> {
             if (busy) return;
-            apiService.resetConversation();
+            svc().resetConversation();
             chatPanel.removeAll();
             chatPanel.revalidate();
             chatPanel.repaint();
@@ -664,9 +1080,17 @@ public class ExplanationDialog extends JFrame {
         btns.add(sendBtn);
         btns.add(newChatBtn);
 
-        // Kopfzeile: links "Your question:", rechts der Live-Status (was das Plugin gerade tut)
+        // Kopfzeile: links "Prompt:" bzw. "Your question:", rechts der Live-Status (was das Plugin gerade tut)
         JPanel head = new JPanel(new BorderLayout(12, 0));
-        head.add(new JLabel("Your question:"), BorderLayout.WEST);
+        promptLabel = new JLabel("Prompt:");
+        defaultPromptBtn = new JButton("Default prompt");
+        defaultPromptBtn.setMargin(new Insets(0, 6, 0, 6));
+        defaultPromptBtn.setToolTipText("Replace the prompt with the default prompt of the impact analysis.");
+        defaultPromptBtn.addActionListener(e -> inputArea.setText(PromptLoader.DEFAULT_IMPACT_PROMPT));
+        JPanel headLeft = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        headLeft.add(promptLabel);
+        headLeft.add(defaultPromptBtn);
+        head.add(headLeft, BorderLayout.WEST);
         liveStatusLabel = new JLabel(" ");
         liveStatusLabel.setForeground(new Color(0x9A, 0x67, 0x00));
         liveStatusLabel.setHorizontalAlignment(SwingConstants.RIGHT);
@@ -683,9 +1107,16 @@ public class ExplanationDialog extends JFrame {
 
     private void loadSettings() {
         loading = true;
-        String model = prefs.get(SysmlAiQaPlugin.MODEL_PREF, GeminiExplanationService.DEFAULT_MODELS[0]);
-        for (String m : GeminiExplanationService.mergeModelLists(null, model)) modelBox.addItem(m);
+        providerBox.setSelectedItem(AskSettings.PROVIDER_OLLAMA.equals(prefs.get(SysmlAiQaPlugin.PROVIDER_PREF, AskSettings.PROVIDER_GEMINI))
+                ? PROVIDER_OLLAMA_LABEL : PROVIDER_GEMINI_LABEL);
+        lastProvider = providerBox.getSelectedItem();
+        taskBox.setSelectedItem(AskSettings.TASK_QA.equals(prefs.get(SysmlAiQaPlugin.TASK_PREF, AskSettings.TASK_IMPACT))
+                ? TASK_QA_LABEL : TASK_IMPACT_LABEL);
+        String model = prefs.get(modelPrefKey(), isOllama() ? OllamaExplanationService.DEFAULT_MODEL : GeminiExplanationService.DEFAULT_MODELS[0]);
+        for (String m : defaultModelList(model)) modelBox.addItem(m);
         modelBox.setSelectedItem(model);
+        changeTypeBox.setSelectedItem(prefs.get(SysmlAiQaPlugin.CHANGE_TYPE_PREF, ChangeScenario.REQUIREMENT_TEXT_CHANGED));
+        if (isImpactTask()) inputArea.setText(prefs.get(SysmlAiQaPlugin.IMPACT_PROMPT_PREF, PromptLoader.DEFAULT_IMPACT_PROMPT));
         // Zuletzt benutzter Context ("Selected packages" startet als "Whole model", die Auswahl wird nicht gespeichert)
         String scope = prefs.get(SysmlAiQaPlugin.SCOPE_PREF, SCOPE_FULL);
         scopeBox.setSelectedItem(SCOPE_FOCUS.equals(scope) && focusElement != null ? SCOPE_FOCUS : SCOPE_FULL);
@@ -694,7 +1125,7 @@ public class ExplanationDialog extends JFrame {
         temperatureSpinner.setValue(prefs.getDouble(SysmlAiQaPlugin.TEMPERATURE_PREF, 0.0));
         maxTokensSpinner.setValue(prefs.getInt(SysmlAiQaPlugin.MAX_TOKENS_PREF, 8192));
         repetitionsSpinner.setValue(Math.max(1, Math.min(20, prefs.getInt(SysmlAiQaPlugin.REPETITIONS_PREF, 1))));
-        groundingBox.setSelected(prefs.getBoolean(SysmlAiQaPlugin.GROUNDING_PREF, false));
+        groundingBox.setSelected(!isOllama() && prefs.getBoolean(SysmlAiQaPlugin.GROUNDING_PREF, false));
         freshChatBox.setSelected(prefs.getBoolean(SysmlAiQaPlugin.FRESH_CHAT_PREF, true));
         fallbackBox.setSelected(prefs.getBoolean(SysmlAiQaPlugin.FALLBACK_PREF, false));
         requireIdsBox.setSelected(prefs.getBoolean(SysmlAiQaPlugin.REQUIRE_IDS_PREF, false));
@@ -705,6 +1136,10 @@ public class ExplanationDialog extends JFrame {
         relationDepthSpinner.setValue(clamp(prefs.getInt(SysmlAiQaPlugin.RELATION_DEPTH_PREF, DataExtractionService.DEFAULT_RELATION_DEPTH), 0, 10));
         siblingDepthSpinner.setValue(clamp(prefs.getInt(SysmlAiQaPlugin.SIBLING_DEPTH_PREF, DataExtractionService.DEFAULT_SIBLING_DEPTH), 0, 5));
         loading = false;
+        if (focusElement != null) setScenarioElement(focusElement);   // angeklicktes Element als Vorschlag für das Szenario
+        updateScenarioInfo();
+        loadSystemPrompt();
+        updateCapabilities();
         updateControls();
     }
 
@@ -725,16 +1160,35 @@ public class ExplanationDialog extends JFrame {
         if (focusElement != null) prefs.putBoolean(SysmlAiQaPlugin.MENTION_FOCUS_PREF, mentionFocusBox.isSelected());
         prefs.putInt(SysmlAiQaPlugin.RELATION_DEPTH_PREF, ((Number) relationDepthSpinner.getValue()).intValue());
         prefs.putInt(SysmlAiQaPlugin.SIBLING_DEPTH_PREF, ((Number) siblingDepthSpinner.getValue()).intValue());
-        prefs.put(SysmlAiQaPlugin.MODEL_PREF, currentModel());
-        prefs.put(SysmlAiQaPlugin.THINKING_PREF, (String) thinkingBox.getSelectedItem());
+        prefs.put(modelPrefKey(), currentModel());
+        prefs.put(SysmlAiQaPlugin.TASK_PREF, currentTask());
+        // Gesperrte Felder zeigen nur den Ersatzwert – die eigene Wahl bleibt gespeichert (SYS-REQ_US_16_01)
+        if (thinkingBox.isEnabled()) prefs.put(SysmlAiQaPlugin.THINKING_PREF, (String) thinkingBox.getSelectedItem());
         prefs.putDouble(SysmlAiQaPlugin.TEMPERATURE_PREF, ((Number) temperatureSpinner.getValue()).doubleValue());
         prefs.putInt(SysmlAiQaPlugin.MAX_TOKENS_PREF, ((Number) maxTokensSpinner.getValue()).intValue());
         prefs.putInt(SysmlAiQaPlugin.REPETITIONS_PREF, ((Number) repetitionsSpinner.getValue()).intValue());
-        prefs.putBoolean(SysmlAiQaPlugin.GROUNDING_PREF, groundingBox.isSelected());
+        if (groundingBox.isEnabled()) prefs.putBoolean(SysmlAiQaPlugin.GROUNDING_PREF, groundingBox.isSelected());
         prefs.putBoolean(SysmlAiQaPlugin.FRESH_CHAT_PREF, freshChatBox.isSelected());
         prefs.putBoolean(SysmlAiQaPlugin.FALLBACK_PREF, fallbackBox.isSelected());
         prefs.putBoolean(SysmlAiQaPlugin.REQUIRE_IDS_PREF, requireIdsBox.isSelected());
         prefs.putBoolean(SysmlAiQaPlugin.CACHE_MODEL_PREF, cacheModelBox.isSelected());
+    }
+
+    /** Dienst des gewählten Anbieters (Gemini oder Ollama). */
+    private ExplanationService svc() {
+        return isOllama() ? ollamaService : geminiService;
+    }
+
+    private boolean isOllama() {
+        return providerBox != null && PROVIDER_OLLAMA_LABEL.equals(providerBox.getSelectedItem());
+    }
+
+    private boolean isImpactTask() {
+        return taskBox == null || TASK_IMPACT_LABEL.equals(taskBox.getSelectedItem());
+    }
+
+    private String currentTask() {
+        return isImpactTask() ? AskSettings.TASK_IMPACT : AskSettings.TASK_QA;
     }
 
     private String currentModel() {
@@ -742,29 +1196,49 @@ public class ExplanationDialog extends JFrame {
         return normalizeModelId(v == null ? "" : v.toString());
     }
 
-    private static String normalizeModelId(String raw) {
+    private String normalizeModelId(String raw) {
         String s = raw.trim();
+        if (isOllama()) return s.isEmpty() ? OllamaExplanationService.DEFAULT_MODEL : s;
         if (s.startsWith("models/")) s = s.substring("models/".length());
         return s.isEmpty() ? GeminiExplanationService.DEFAULT_MODELS[0] : s;
     }
 
+    /** Modellliste des Anbieters: zuletzt benutztes Modell + Vorschläge (Ollama: nur das gespeicherte, Refresh lädt die installierten). */
+    private List<String> defaultModelList(String current) {
+        if (!isOllama()) return GeminiExplanationService.mergeModelLists(null, current);
+        List<String> l = new ArrayList<>();
+        l.add(current);
+        if (!current.equals(OllamaExplanationService.DEFAULT_MODEL)) l.add(OllamaExplanationService.DEFAULT_MODEL);
+        return l;
+    }
+
+    private String modelPrefKey() {
+        return isOllama() ? SysmlAiQaPlugin.OLLAMA_MODEL_PREF : SysmlAiQaPlugin.MODEL_PREF;
+    }
+
     private AskSettings currentSettings() {
         AskSettings s = new AskSettings();
+        s.provider = isOllama() ? AskSettings.PROVIDER_OLLAMA : AskSettings.PROVIDER_GEMINI;
+        s.task = currentTask();
+        s.scenario = isImpactTask() ? buildScenario() : null;
+        s.numCtx = OllamaExplanationService.configuredNumCtx();
+        s.timeoutSec = Math.max(10, prefs.getInt(SysmlAiQaPlugin.TIMEOUT_PREF, 120));
         s.model = currentModel();
-        s.temperature = Math.round(((Number) temperatureSpinner.getValue()).doubleValue() * 10) / 10.0;
+        // Nur Rechenartefakte der Pfeiltasten entfernen (0.30000000000000004); der angezeigte Wert geht unverändert raus (SYS-REQ_US_07_03)
+        s.temperature = Math.round(((Number) temperatureSpinner.getValue()).doubleValue() * 1000) / 1000.0;
         s.maxOutputTokens = ((Number) maxTokensSpinner.getValue()).intValue();
-        s.grounding = groundingBox.isSelected();
+        s.grounding = groundingBox.isEnabled() && groundingBox.isSelected();
         s.freshChat = freshChatBox.isSelected();
-        s.allowFallback = fallbackBox.isSelected();
-        s.requireIds = requireIdsBox.isSelected();
+        s.allowFallback = fallbackBox.isSelected() && !isOllama();
+        s.requireIds = requireIdsBox.isSelected() && !isImpactTask();
         s.repetitions = ((Number) repetitionsSpinner.getValue()).intValue();
-        s.cacheModel = cacheModelBox.isSelected();
-        String th = (String) thinkingBox.getSelectedItem();
+        s.cacheModel = cacheModelBox.isSelected() && !isOllama();   // Ollama hat keinen Upload-Cache
+        String th = thinkingBox.isEnabled() ? (String) thinkingBox.getSelectedItem() : null;
         s.thinkingLevel = th == null || th.startsWith("Model") ? "default" : th.toLowerCase();
         s.scope = export != null && export.isNative() ? "SYSML_V2_FILES"
                 : isFocusScope() ? "FOCUS_NEIGHBOURHOOD" : isSelectionScope() ? "SELECTION" : "FULL_MODEL";
         s.format = export != null ? export.format : currentFormat();
-        s.mentionFocus = currentFocusInfo() != null;
+        s.mentionFocus = !isImpactTask() && currentFocusInfo() != null;
         if (isFocusScope()) {
             s.relationDepth = ((Number) relationDepthSpinner.getValue()).intValue();
             s.siblingDepth = ((Number) siblingDepthSpinner.getValue()).intValue();
@@ -1040,27 +1514,43 @@ public class ExplanationDialog extends JFrame {
     }
 
     private void refreshModels(JButton btn) {
-        btn.setEnabled(false);
+        if (btn != null) btn.setEnabled(false);
+        final ExplanationService service = svc();
+        final boolean ollama = isOllama();
         new SwingWorker<List<String>, Void>() {
             @Override
             protected List<String> doInBackground() {
-                return apiService.listAvailableModels();
+                return service.listAvailableModels();
             }
 
             @Override
             protected void done() {
-                btn.setEnabled(true);
+                if (btn != null) btn.setEnabled(true);
+                if (ollama != isOllama()) return;   // inzwischen Anbieter gewechselt
                 try {
                     List<String> fromApi = get();
                     String current = currentModel();
                     loading = true;
                     modelBox.removeAllItems();
-                    for (String m : GeminiExplanationService.mergeModelLists(fromApi, current)) modelBox.addItem(m);
+                    List<String> all;
+                    if (ollama) {
+                        all = new ArrayList<>(fromApi);
+                        if (!all.contains(current)) all.add(0, current);
+                    } else {
+                        all = GeminiExplanationService.mergeModelLists(fromApi, current);
+                    }
+                    for (String m : all) modelBox.addItem(m);
                     modelBox.setSelectedItem(current);
                     loading = false;
+                    if (ollama && !fromApi.isEmpty() && !fromApi.contains(current)) {
+                        addMessage("System", "⚠ <b>" + escapeHtml(current) + "</b> is not installed in Ollama. Choose one of the "
+                                + fromApi.size() + " installed models or run <tt>ollama pull " + escapeHtml(current) + "</tt>.");
+                    }
                     addMessage("System", fromApi.isEmpty()
-                            ? "Could not load the model list (see CATIA log). Default models are shown."
-                            : fromApi.size() + " models available for your API key.");
+                            ? (ollama ? "Could not load the models from Ollama at " + escapeHtml(OllamaExplanationService.baseUrl())
+                            + " – is Ollama running? (Settings… → Test)" : "Could not load the model list (see CATIA log). Default models are shown.")
+                            : fromApi.size() + (ollama ? " models installed in Ollama." : " models available for your API key."));
+                    updateCapabilities();
                 } catch (Exception ex) {
                     loading = false;
                     addMessage("System", "Could not load the model list: " + ex.getMessage());
@@ -1148,6 +1638,8 @@ public class ExplanationDialog extends JFrame {
     /** Format gewechselt: dasselbe Modell neu schreiben (ohne neuen Export aus CATIA). */
     private void switchFormat() {
         afterExport = null;
+        commitSystemPrompt(false);
+        loadSystemPrompt();
         final ModelExport base = baseExport;
         if (isNativeFormat() || base == null || export == null || export.isNative()) {
             // SysML-v2-Dateien bzw. noch kein SysML-v1-Export: nichts automatisch lesen, auf "Export model" warten
@@ -1156,8 +1648,8 @@ public class ExplanationDialog extends JFrame {
             exportedKey = null;
             if (isNativeFormat()) baseExport = null;
             modelIndex = null;
-            apiService.resetConversation();
-            apiService.discardUploadedModel();
+            svc().resetConversation();
+            svc().discardUploadedModel();
             refreshQuickQuestions();
             exportStatusLabel.setForeground(Color.DARK_GRAY);
             exportStatusLabel.setText("Not exported yet – click 'Export model'.");
@@ -1198,16 +1690,22 @@ public class ExplanationDialog extends JFrame {
     /** Neuer Export bzw. neues Format ist bereit: Chat zurücksetzen, Größe anzeigen, Tokens zählen. */
     private void applyExport(ModelExport ex, boolean newExport) {
         export = ex;
-        apiService.resetConversation();     // neue Modelldaten -> neuer Chat
-        apiService.discardUploadedModel();  // alter Upload ungültig -> nächste Frage lädt neu hoch
+        // Neuer Export (evtl. anderes Format): Kennung des übernommenen Elements in der Form dieses Exports,
+        // sofern der Nutzer sie nicht von Hand geändert hat
+        if (scenarioElement != null && scenarioIdField.getText().equals(scenarioAutoId)) setScenarioElement(scenarioElement);
+        updateScenarioInfo();
+        svc().resetConversation();     // neue Modelldaten -> neuer Chat
+        svc().discardUploadedModel();  // alter Upload ungültig -> nächste Frage lädt neu hoch
         updateExportStatus();
         addMessage("System", escapeHtml(exportStatusText()) + "<br>"
                 + (newExport ? "" : "Format changed – same model, now as " + (ex.isV2() ? "SysML v2 textual notation" : "SysML v1 JSON") + ".<br>")
                 + (ex.isNative() ? escapeHtml(ex.scopeDetail) + "<br>" : "")
-                + (cacheModelBox.isSelected()
+                + (cacheModelBox.isSelected() && !isOllama()
                 ? "The model will be uploaded once with your first question; after that only questions are sent."
-                : "The model is sent with each question.")
-                + "<br>Type a question below or pick a quick question. <i>Show request…</i> shows exactly what is sent.");
+                : "The model is sent with each request.")
+                + (isImpactTask()
+                ? "<br>Set the <b>change scenario</b>, check the prompt below and click <b>Send</b>. <i>Show request…</i> shows exactly what is sent."
+                : "<br>Type a question below or pick a quick question. <i>Show request…</i> shows exactly what is sent."));
         countTokensAsync();
         Runnable next = afterExport;
         afterExport = null;
@@ -1239,11 +1737,12 @@ public class ExplanationDialog extends JFrame {
         final ModelExport ex = export;
         if (ex == null) return;
         final String model = currentModel();
+        final ExplanationService service = svc();
         final int gen = ++tokenCountGeneration;
         new SwingWorker<int[], Void>() {
             @Override
             protected int[] doInBackground() {
-                return new int[]{apiService.countTokens(model, ex.content, ex.format), apiService.inputTokenLimit(model)};
+                return new int[]{service.countTokens(model, ex.content, ex.format), service.inputTokenLimit(model)};
             }
 
             @Override
@@ -1255,14 +1754,16 @@ public class ExplanationDialog extends JFrame {
                         ex.exactTokens = r[0];
                         ex.exactTokensModel = model;
                     }
+                    inputLimit = r[1];
+                    inputLimitModel = model;
                     updateExportStatus();
                     long tokens = r[0] >= 0 ? r[0] : ex.approxTokens();
                     if (r[1] > 0 && tokens > r[1]) {
                         exportStatusLabel.setForeground(new Color(0xB0, 0x00, 0x20));
                         exportStatusLabel.setText("⚠ " + exportStatusLabel.getText() + String.format(" – exceeds the input limit of %s (%,d)", model, r[1]));
-                        addMessage("System", String.format("<span style='color:#B00020'>⚠ The model data (%,d tokens) is larger than the input limit of %s (%,d tokens). "
-                                + "Choose a smaller context (selected packages or element surroundings) or another AI model.</span>",
-                                tokens, escapeHtml(model), r[1]));
+                        String problem = tokenLimitProblem(ex, model);
+                        if (problem != null) addMessage("System", "<span style='color:#B00020'>⚠ " + escapeHtml(problem.replace("Not sent: ", ""))
+                                + " Sending is blocked until this is solved.</span>");
                     }
                 } catch (Exception ignored) {
                     // Zählung ist nur eine Zusatzinformation
@@ -1281,10 +1782,14 @@ public class ExplanationDialog extends JFrame {
             addMessage("System", "The context was changed. Click <b>Export model</b> first.");
             return;
         }
+        if (!commitSystemPrompt(true)) return;
         String q = inputArea.getText().trim();
         AskSettings s = currentSettings();
-        ExplanationService.RequestPreview pr = apiService.preview(q.isEmpty() ? "(your question)" : q, export.content,
-                currentFocusInfo(), s);
+        if (s.isImpact() && s.scenario == null) {
+            addMessage("System", "Note: no changed element is set – the preview shows the request without a change scenario.");
+        }
+        ExplanationService.RequestPreview pr = svc().preview(q.isEmpty() ? "(your prompt)" : q, export.content,
+                s.isImpact() ? null : currentFocusInfo(), s);
         new RequestDialog(this, pr, export).setVisible(true);
     }
 
@@ -1299,7 +1804,7 @@ public class ExplanationDialog extends JFrame {
         }
         if (requestRunning) {               // "Stop" (NFR4)
             cancelRequested = true;
-            apiService.cancel();
+            svc().cancel();
             sendBtn.setText("Stopping…");
             sendBtn.setEnabled(false);
             return;
@@ -1314,32 +1819,59 @@ public class ExplanationDialog extends JFrame {
             addMessage("System", "The context was changed. Click <b>Export model</b> to export it, then send the question.");
             return;
         }
-        if (question.matches("(?s).*<[^<>]{1,100}>.*")) {
+        if (!isImpactTask() && question.matches("(?s).*<[^<>]{1,100}>.*")) {
             int choice = JOptionPane.showConfirmDialog(this,
                     "Your question still contains a placeholder like <element>. Send anyway?",
                     "Placeholder", JOptionPane.YES_NO_OPTION);
             if (choice != JOptionPane.YES_OPTION) return;
         }
+        if (!commitSystemPrompt(true)) return;
 
         final AskSettings settings = currentSettings();
-        final String focusInfo = currentFocusInfo();
+        if (settings.isImpact()) {
+            if (settings.scenario == null) {
+                addMessage("System", "Set the <b>changed element</b> first: select it in CATIA and click <b>Use CATIA selection</b> "
+                        + "(or type its identifier).");
+                scenarioIdField.requestFocusInWindow();
+                return;
+            }
+            if (!export.knownIds.contains(settings.scenario.elementId)) {
+                int choice = JOptionPane.showConfirmDialog(this, "The changed element \"" + settings.scenario.elementId
+                                + "\" does not occur in the exported model.\nSend anyway?", "Change scenario", JOptionPane.YES_NO_OPTION);
+                if (choice != JOptionPane.YES_OPTION) return;
+            }
+            prefs.put(SysmlAiQaPlugin.IMPACT_PROMPT_PREF, question);
+        }
+        String limitProblem = tokenLimitProblem(export, settings.model);
+        if (limitProblem != null) {   // SYS-REQ_US_15_02: kein Request, Meldung mit Tokenzahl und Limit
+            addMessage("System", "<span style='color:#B00020'>⚠ " + escapeHtml(limitProblem) + "</span>");
+            return;
+        }
+        final String focusInfo = settings.isImpact() ? null : currentFocusInfo();
         final ModelExport ex = export;
         final int reps = settings.repetitions;
+        final ExplanationService service = svc();
 
-        addMessage("You", escapeHtml(question) + (reps > 1 ? " <i>(× " + reps + ")</i>" : ""));
-        inputArea.setText("");
-        addMessage("System", "Waiting for " + escapeHtml(settings.model) + " … (click <b>Stop</b> to cancel)");
+        if (settings.isImpact()) {
+            addMessage("You", "<b>Change scenario:</b> " + escapeHtml(settings.scenario.summary()) + "<br>" + escapeHtml(question)
+                    + (reps > 1 ? " <i>(× " + reps + ")</i>" : ""));
+        } else {
+            addMessage("You", escapeHtml(question) + (reps > 1 ? " <i>(× " + reps + ")</i>" : ""));
+            inputArea.setText("");
+        }
+        addMessage("System", "Waiting for " + escapeHtml(settings.model) + " (" + escapeHtml(service.providerLabel())
+                + ") … (click <b>Stop</b> to cancel)");
         busy = true;
         requestRunning = true;
         cancelRequested = false;
-        apiService.resetCancel();
+        service.resetCancel();
         updateControls();
 
         new SwingWorker<Void, EvaluationRecord>() {
             @Override
             protected Void doInBackground() {
                 for (int rep = 1; rep <= reps && !cancelRequested; rep++) {
-                    publish(Evaluation.run(apiService, settings, ex, question, focusInfo, null, "chat", rep, null));
+                    publish(Evaluation.run(service, settings, ex, question, focusInfo, null, "chat", rep, null));
                 }
                 return null;
             }
@@ -1434,16 +1966,24 @@ public class ExplanationDialog extends JFrame {
         c.gridx = 1;
         form.add(pauseSpinner, c);
         c.gridx = 0; c.gridy = 3; c.gridwidth = 2;
-        form.add(new JLabel("<html>Uses the current settings (format: " + export.formatLabel()
+        form.add(new JLabel("<html>Uses the current settings (" + escapeHtml(svc().providerLabel()) + ", format: " + export.formatLabel()
                 + ", context, temperature, thinking, max tokens, grounding, ID check).<br>"
                 + "Repetitions per question: <b>" + base.repetitions + "</b> · every question in a new chat.<br>"
                 + (base.cacheModel
                 ? "Model is uploaded once per AI model (~" + String.format("%,d", export.approxTokens()) + " tokens), then only questions are sent."
                 : "Each request sends the model data: ~" + String.format("%,d", export.approxTokens()) + " tokens.")
-                + "<br>Rate limits: the plugin waits automatically when Google asks for it.</html>"), c);
+                + "<br>Rate limits: the plugin waits automatically when Google asks for it."
+                + (base.isImpact() ? "<br><b>Impact analysis</b>: every test case uses the change scenario of the window"
+                + (base.scenario == null ? " – <span style='color:#B00020'>none set!</span>" : ": " + escapeHtml(base.scenario.summary()))
+                + "; the question column is used as prompt." : "") + "</html>"), c);
 
         int ok = JOptionPane.showConfirmDialog(this, form, "Run test suite", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
         if (ok != JOptionPane.OK_OPTION) return;
+        if (base.isImpact() && base.scenario == null) {
+            addMessage("System", "Set the <b>changed element</b> of the change scenario first (or switch the task to <b>Free question</b>).");
+            return;
+        }
+        if (!commitSystemPrompt(true)) return;
 
         List<String> models = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -1472,12 +2012,13 @@ public class ExplanationDialog extends JFrame {
     private void stopTestSuite() {
         if (!suiteRunning || cancelRequested) return;
         cancelRequested = true;
-        apiService.cancel();
+        svc().cancel();
         addMessage("System", "Stopping the test run … Results so far are kept.");
         updateControls();
     }
 
     private void runTestSuite(TestSuite suite, List<String> models, AskSettings base, int pauseSec, int total) {
+        final ExplanationService service = svc();
         final String runId = EvaluationLog.newRunId();
         final File runFile = EvaluationLog.newRunFile(runId);
         final ModelExport ex = export;
@@ -1485,7 +2026,7 @@ public class ExplanationDialog extends JFrame {
         busy = true;
         suiteRunning = true;
         cancelRequested = false;
-        apiService.resetCancel();
+        service.resetCancel();
         updateControls();
         addMessage("System", "<b>Test run " + runId + " started</b>: " + suite.cases.size() + " cases × "
                 + models.size() + " model(s) × " + base.repetitions + " repetition(s) = " + total + " requests.<br>"
@@ -1506,15 +2047,15 @@ public class ExplanationDialog extends JFrame {
                     s.maxOverloadRetries = 8;  // bei "high demand" bis etwa 3 min warten, bevor eine Frage als failed zählt
                     // Vorab prüfen, ob die Modelldaten in das Eingabelimit passen; sonst scheitert jede Frage gleich
                     showLiveStatus("Checking the size of the model data for " + model + " …");
-                    int limit = apiService.inputTokenLimit(model);
-                    if (apiService.isUnknownModel(model)) {
-                        publish("<span style='color:#B00020'><b>Skipped " + escapeHtml(model) + "</b>: Google does not know this model name. "
-                                + "No questions were sent. Check the spelling (e.g. gemini-3.8-flash, gemini-3.5-flash-lite) or click "
-                                + "<b>Refresh</b> to see the models of your API key.</span>");
+                    int limit = service.inputTokenLimit(model);
+                    if (service.isUnknownModel(model)) {
+                        publish("<span style='color:#B00020'><b>Skipped " + escapeHtml(model) + "</b>: " + escapeHtml(service.providerLabel())
+                                + " does not know this model name. No questions were sent. Check the spelling or click "
+                                + "<b>Refresh</b> to see the available models.</span>");
                         continue;
                     }
                     int tokens = ex.exactTokens >= 0 && model.equals(ex.exactTokensModel) ? ex.exactTokens
-                            : apiService.countTokens(model, ex.content, ex.format);
+                            : service.countTokens(model, ex.content, ex.format);
                     if (cancelRequested) break;
                     if (limit > 0 && tokens > limit) {
                         publish(String.format("<span style='color:#B00020'><b>Skipped %s</b>: the model data (%,d tokens) is larger than "
@@ -1532,7 +2073,7 @@ public class ExplanationDialog extends JFrame {
                                 if (cancelRequested) break outer;
                             }
                             showLiveStatus("Question " + (done + 1) + "/" + total + " (" + tc.id + ") …");
-                            EvaluationRecord r = Evaluation.run(apiService, s, ex, tc.question, null, tc, runId, rep, runFile);
+                            EvaluationRecord r = Evaluation.run(service, s, ex, tc.question, null, tc, runId, rep, runFile);
                             done++;
                             if (r.answer.success) ok++;
                             if (r.idCheck != null && !r.idCheck.unknown.isEmpty()) unknownIdAnswers++;
@@ -1618,8 +2159,9 @@ public class ExplanationDialog extends JFrame {
         ExplanationService.Answer a = r.answer;
         if (!a.note.isEmpty() && !"cache_new".equals(a.transfer)) addMessage("System", "ℹ " + escapeHtml(a.note));
         if (r.logWarning != null) addMessage("System", "⚠ " + escapeHtml(r.logWarning));
+        String logged = r.jsonLog.isEmpty() ? "" : "<br><span style='color:gray;font-size:10px'>Logged: json/" + escapeHtml(r.jsonLog) + "</span>";
         if (!a.success) {
-            addMessage("System", (GeminiExplanationService.CANCELLED.equals(a.text) ? "■ " : "⚠ ") + escapeHtml(a.text));
+            addMessage("System", (GeminiExplanationService.CANCELLED.equals(a.text) ? "■ " : "⚠ ") + escapeHtml(a.text) + logged);
             return;
         }
         if ("cache_new".equals(a.transfer)) {
@@ -1638,10 +2180,58 @@ public class ExplanationDialog extends JFrame {
         if (a.rateLimitWaitSec > 0) meta.append(" · waited ").append(a.rateLimitWaitSec).append(" s");
         if (!a.modelUsed.equals(r.settings.model)) meta.append(" · <b>fallback model!</b>");
 
-        String body = convertMarkdownToHtml(a.text);
-        String ids = idCheckHtml(r);
-        if (!ids.isEmpty()) body += "<br><span style='font-size:10px'>ID check" + ids + "</span>";
-        addMessage("AI <span style='color:gray;font-weight:normal'>(" + meta + ")</span>", body);
+        String body;
+        if (r.impact != null) {
+            body = impactHtml(r);
+        } else {
+            body = convertMarkdownToHtml(a.text);
+            String ids = idCheckHtml(r);
+            if (!ids.isEmpty()) body += "<br><span style='font-size:10px'>ID check" + ids + "</span>";
+        }
+        addMessage("AI <span style='color:gray;font-weight:normal'>(" + meta + ")</span>", body + logged);
+    }
+
+    /**
+     * Ergebnis der Impact-Analyse: Liste der betroffenen Elemente (mit Namen aus dem Export) oder – bei ungültigem
+     * JSON – die Fehlermeldung (SYS-REQ_US_15_03). Die Rohantwort steht immer darunter und vollständig im Protokoll.
+     */
+    private String impactHtml(EvaluationRecord r) {
+        ImpactResult ir = r.impact;
+        StringBuilder sb = new StringBuilder();
+        if (!ir.isValid()) {
+            sb.append("<span style='color:#B00020'><b>⚠ Invalid answer:</b> ").append(escapeHtml(ir.error))
+                    .append(" The answer does not follow the JSON schema of the system prompt. The raw answer is saved in the log.</span>");
+        } else {
+            sb.append("<b>").append(ir.affectedIds.size()).append(" affected element(s)</b>");
+            if (ImpactResult.VALID_EXTRACTED.equals(ir.status)) {
+                sb.append(" <span style='color:#9A6700'>(JSON was wrapped in other text and extracted)</span>");
+            }
+            if (!ir.unknownIds.isEmpty()) {
+                sb.append(" · <span style='color:#B00020'>").append(ir.unknownIds.size()).append(" not in the model: ")
+                        .append(escapeHtml(String.join(", ", ir.unknownIds.subList(0, Math.min(5, ir.unknownIds.size())))))
+                        .append(ir.unknownIds.size() > 5 ? " …" : "").append("</span>");
+            }
+            ModelExport ex = r.export;
+            int shown = 0;
+            for (Object o : de.hm.sysmlaiqa.api.Json.arr(ir.parsed.get("affected_elements"))) {
+                if (shown++ >= 40) { sb.append("<br>&nbsp;&nbsp;…"); break; }
+                java.util.Map<String, Object> e = de.hm.sysmlaiqa.api.Json.obj(o);
+                String id = de.hm.sysmlaiqa.api.Json.str(e.get("id"));
+                String name = de.hm.sysmlaiqa.api.Json.str(e.get("name"));
+                if (name.isEmpty() && ex != null && ex.namesById.containsKey(id)) name = ex.namesById.get(id);
+                String kind = de.hm.sysmlaiqa.api.Json.str(e.get("impact")) + (e.get("dependency") == null ? ""
+                        : ", " + de.hm.sysmlaiqa.api.Json.str(e.get("dependency")));
+                sb.append("<br>&nbsp;&nbsp;• ").append(ir.unknownIds.contains(id) ? "<span style='color:#B00020'>" : "<span>")
+                        .append("<b>").append(escapeHtml(name.isEmpty() ? id : name)).append("</b> <tt>").append(escapeHtml(id)).append("</tt></span>")
+                        .append(kind.equals(", ") || kind.isEmpty() ? "" : " <i>(" + escapeHtml(kind) + ")</i>");
+                String reason = de.hm.sysmlaiqa.api.Json.str(e.get("reason"));
+                if (!reason.isEmpty()) sb.append(" – ").append(escapeHtml(reason));
+            }
+        }
+        String raw = r.answer.text.length() > 4000 ? r.answer.text.substring(0, 4000) + "\n…" : r.answer.text;
+        sb.append("<br><span style='color:gray;font-size:10px'>Raw answer:</span><br><tt style='font-size:10px'>")
+                .append(escapeHtml(raw)).append("</tt>");
+        return sb.toString();
     }
 
     /** Kurzbeschreibung des ID-Checks, z. B. " · 6 IDs cited, all found" oder " · 2 of 5 IDs unknown: …". */
@@ -1661,6 +2251,27 @@ public class ExplanationDialog extends JFrame {
     }
 
     private void updateControls() {
+        boolean impact = isImpactTask();
+        if (scenarioPanel != null) scenarioPanel.setVisible(impact);
+        if (quickPanel != null) quickPanel.setVisible(!impact);
+        if (promptLabel != null) promptLabel.setText(impact ? "Prompt:" : "Your question:");
+        if (defaultPromptBtn != null) defaultPromptBtn.setVisible(impact);
+        if (inputArea != null) inputArea.setToolTipText(impact
+                ? "Prompt sent after the change scenario. Enter = send, Shift+Enter = new line."
+                : "Type your question. Enter = send, Shift+Enter = new line.");
+        if (requireIdsBox != null) {
+            requireIdsBox.setEnabled(!impact && !busy);
+            requireIdsBox.setToolTipText(impact ? "Not used for the impact analysis: the JSON answer always contains the identifiers, "
+                    + "and every identifier is checked against the model." : "Adds an instruction to the system prompt: the AI must give the id "
+                    + "of every element it mentions. The plugin then checks whether these ids exist in the model.");
+        }
+        if (mentionFocusBox != null && impact) mentionFocusBox.setEnabled(false);
+        else if (mentionFocusBox != null) mentionFocusBox.setEnabled(focusElement != null && !busy);
+        boolean ollama = isOllama();
+        if (fallbackBox != null) fallbackBox.setEnabled(!ollama && !busy);
+        if (cacheModelBox != null) cacheModelBox.setEnabled(!ollama && !busy);
+        if (providerBox != null) providerBox.setEnabled(!busy);
+        if (taskBox != null) taskBox.setEnabled(!busy);
         if (requestRunning || suiteRunning) {
             sendBtn.setText(cancelRequested ? "Stopping…" : "Stop");
             sendBtn.setEnabled(!cancelRequested);

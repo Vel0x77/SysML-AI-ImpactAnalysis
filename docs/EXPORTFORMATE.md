@@ -8,17 +8,17 @@ Im Plugin zeigt **Show request…** genau diese Teile für die nächste Frage an
 
 ## 1. Aufbau einer Anfrage
 
-Jede Anfrage an Gemini besteht aus diesen Teilen, in dieser Reihenfolge:
+Jede Anfrage an das LLM (Google Gemini oder Ollama) besteht aus diesen Teilen, in dieser Reihenfolge:
 
 | Nr. | Teil | Inhalt | Im Fenster sichtbar über |
 | --- | --- | --- | --- |
-| 1 | System-Prompt | Anweisung an die KI, je Format eine eigene Fassung. `{idInstruction}` wird bei *Cite element IDs* ersetzt | **System prompt…**, Show request (Tab 1) |
+| 1 | System-Prompt | Anweisung an die KI, je Format und Aufgabe (*Impact analysis* / *Free question*) eine eigene Fassung. `{idInstruction}` wird bei *Free question* mit *Cite element IDs* ersetzt | Feld **System prompt** im Hauptfenster, Show request (Tab 1) |
 | 2 | Modelldaten | `# Model data (JSON export)`, `# Model data (SysML v2 textual notation)` bzw. `# Model data (SysML v2 textual notation, exported from CATIA)`, darunter der Export | Show request (Tab 2) |
 | 3 | Bisheriger Chat | nur wenn *New chat per question* aus ist: frühere Fragen und Antworten | Show request (Tab 3) |
-| 4 | Frage | `# Question` und die Frage. Bei *Mention selected element* steht bei der ersten Frage eines Chats davor: `# Currently selected element` mit Name, Typ, ID und Besitzer | Show request (Tab Question) |
-| 5 | Parameter | Modell, Temperatur, maximale Antwortlänge, Denktiefe, Grounding | Show request (Tab Parameters) |
+| 4 | Frage bzw. Szenario + Prompt | *Impact analysis*: `# Change scenario` (siehe §8), dann `# Prompt` und der Prompt. *Free question*: `# Question` und die Frage; bei *Mention selected element* steht bei der ersten Frage eines Chats davor `# Currently selected element` mit Name, Typ, ID und Besitzer | Feld **Prompt** bzw. **Your question**, Show request (Tab Question) |
+| 5 | Parameter | Anbieter, Modell, Temperatur, maximale Antwortlänge, Denktiefe, Grounding (nur Gemini), Kontextfenster `num_ctx` (nur Ollama) | Show request (Tab Parameters) |
 
-Mit *Upload model once* werden Teil 1 und 2 einmal als Gemini-Cache hochgeladen und danach nur noch referenziert. Der Inhalt ist identisch, nur der Transport ändert sich (Logspalte `model_transfer`).
+Mit *Upload model once* (nur Gemini) werden Teil 1 und 2 einmal als Gemini-Cache hochgeladen und danach nur noch referenziert. Der Inhalt ist identisch, nur der Transport ändert sich (Logspalte `model_transfer`). Ollama bekommt immer alle Teile mit jeder Anfrage (`/api/chat`: `system`, `user` Modelldaten, bisheriger Chat, `user` Frage).
 
 Es wird nichts anderes gesendet. Der Antwortstil und die Antwortsprache werden nicht vorgegeben (NFR5): Die Sprache ergibt sich aus der Frage.
 
@@ -74,10 +74,10 @@ Erzeugt von den Velocity-Templates `sysml_flat_export.vm` (ganzes Modell, Auswah
 
 ```json
 {
-  "global_context": { "project_name": "Robot Demo", "export_info": "SysML Flat Graph Export for AI (v7.4 …)" },
+  "global_context": { "project_name": "Robot Demo", "export_info": "SysML Flat Graph Export for AI (v8.0)" },
   "elements": [
     { "id": "_19_0_…", "name": "Robot", "type": "Block", "stereotypes": ["Block"], "owner_id": "_19_0_…",
-      "documentation": "…", "tagged_values": {}, "outgoing_relations": [
+      "documentation": "…", "outgoing_relations": [
         { "relation_type": "Abstraction", "relation_stereotypes": ["Satisfy"], "target_id": "_19_0_…" } ] }
   ]
 }
@@ -87,22 +87,29 @@ Jedes Element ist ein Objekt in einer flachen Liste. Die Hierarchie entsteht üb
 
 | Feld | Bei welchen Elementen | Inhalt |
 | --- | --- | --- |
-| `id`, `name`, `type`, `stereotypes`, `owner_id`, `documentation`, `tagged_values` | alle | Kennung, Name, CATIA-Typ, Stereotypen, Besitzer, Dokumentation, Tagged Values der Stereotypen |
-| `requirement_text` | Requirement | Anforderungstext |
-| `constraint_equation` | Constraint Block / Property | Gleichung |
+| `id`, `name`, `type` | alle | Kennung (CATIA-Element-ID), Name (außen getrimmt), CATIA-Typ |
+| `stereotypes`, `owner_id` | alle, falls vorhanden | Stereotypen, Besitzer |
+| `documentation` | alle, falls vorhanden | alle Kommentare des Elements (Dokumentation, z. B. Akzeptanzkriterium), mehrere mit ` \| ` verbunden |
+| `tagged_values` | alle, falls vorhanden | gesetzte Tagged Values der Stereotypen, z. B. `{"Id":"12","verifyMethod":"Test"}`; `Text` und `direction` stehen in eigenen Feldern |
+| `requirement_text` | Requirement und Spezialisierungen (z. B. Extended Requirement) | Anforderungstext (Tag `Text`) |
+| `constraint_equation` | Constraint, Constraint Block, Constraint Property | Gleichung bzw. Bedingung (bei Block/Property die der zugehörigen Constraints) |
 | `default_value` | Properties | Standardwert |
 | `property_type_id`, `property_type_name` | typisierte Elemente | Typ (z. B. Block oder Value Type) |
-| `aggregation`, `multiplicity` (`lower`, `upper`) | Properties | Komposition/Referenz, Multiplizität |
-| `direction` | Ports, Flow Properties | in, out, inout |
+| `aggregation`, `multiplicity` (`lower`, `upper`) | Properties; `multiplicity` nur, wenn im Modell angegeben | Komposition/Referenz, Multiplizität (`upper` = `*` für unbegrenzt) |
+| `direction` | Flow Properties, Parameter (Ports nur, wenn dort gesetzt) | in, out, inout (Parameter auch return) |
 | `item_flow_details` (`conveyed_id`, `realizing_connector_id`) | Item Flow | transportiertes Element, realisierender Konnektor |
 | `represents_block_id` | Activity Partition | dargestellter Block |
 | `routing_details` (`source_id`, `target_id`) | Flüsse, Transitionen, Messages, Usage, Interface Realization | Quelle und Ziel |
 | `association_ends` | Association | Enden mit Property und Typ |
 | `connector_details` (`role_name`, `role_id`, `part_id`) | Connector, Binding Connector | verbundene Rollen, ggf. über welchen Part |
-| `outgoing_relations` (`relation_type`, `relation_stereotypes`, `target_id`) | alle | Abhängigkeiten (satisfy, verify, refine, deriveReqt, trace, allocate …), Include, Extend, Generalization, Realization |
+| `outgoing_relations` (`relation_type`, `relation_stereotypes`, `target_id`) | alle, falls vorhanden | Abhängigkeiten mit dem Element als Client (satisfy, verify, refine, deriveReqt, trace, allocate, realization …), Include, Extend, Generalization |
 | `partial_source`, `partial_depth` | nur Element-Umgebung | über welchen Weg und in welcher Tiefe das Element gefunden wurde |
 
-Exportiert werden nur SysML-v1-Elementtypen aus einer festen Liste (Blöcke, Ports, Properties, Anforderungen, Use Cases, Aktivitäten, Zustandsautomaten, Interaktionen, Pakete, Beziehungen). Diagramme, Tabellen und Bibliotheken fehlen absichtlich.
+**Leere Felder fehlen** (seit Export v8.0, Plugin 3.6.0): Ein Feld ohne Wert wird nicht geschrieben, statt `""`, `{}` oder `[]` zu enthalten. Ein fehlendes Feld heißt also „im Modell nicht gesetzt“. Das steht seit 3.6.0 auch im v1-System-Prompt (*Fields without a value are omitted …*).
+
+**Werte und Escaping in Java** (seit Export v8.0): Die Templates lesen Werte über die Klasse `ExportHelper` (im Template `$x`), nicht mehr über Velocity-Makros. CATIA startet Velocity im Kompatibilitätsmodus zu Version 1.7; darin übernahm ein Makro-Argument ohne Wert einen fremden Wert aus dem Kontext. Bis Export v7.4 standen deshalb bei vielen Elementen der eigene Name in `multiplicity`, `default_value`, `direction` und `requirement_text`, die eigene ID in `property_type_id`, die Anforderungstexte fehlten, `tagged_values` war immer leer, und Makro-Quelltext machte die Datei zu ungültigem JSON. Exporte vor und nach v8.0 nicht direkt vergleichen (neue `export_sha`).
+
+Exportiert werden nur SysML-v1-Elementtypen aus einer festen Liste (Blöcke, Interface Blocks, Interfaces, Ports, Properties, Value Types, Data Types, Enumerationen mit Literalen, Signale, Receptions, Operationen mit Parametern, Constraints, Anforderungen einschließlich Spezialisierungen wie Extended Requirement, Use Cases, Aktivitäten, Zustandsautomaten mit Events, Interaktionen, Pakete, Beziehungen). Diagramme, Tabellen und Bibliotheken fehlen absichtlich.
 
 ---
 
@@ -246,7 +253,12 @@ Logspalten: `export_format = sysml_v2_native`, `scope = SYSML_V2_FILES`, `export
 
 ## 6. Größe und Tokens (FR2)
 
-Die Statuszeile zeigt nach jedem Export: Elemente, Beziehungen, Größe in KB, geschätzte Tokens (Zeichen / 4) und, sobald Google geantwortet hat, die **exakte** Tokenzahl der Modelldaten für das gewählte KI-Modell (Gemini `countTokens`, zählt nicht gegen das Anfrage-Kontingent). Ist das Eingabelimit des Modells kleiner, erscheint vor dem Senden eine rote Warnung (FR12).
+Die Statuszeile zeigt nach jedem Export: Elemente, Beziehungen, Größe in KB, geschätzte Tokens (Zeichen / 2) und, sobald der Anbieter geantwortet hat, die **exakte** Tokenzahl der Modelldaten für das gewählte KI-Modell:
+
+- **Gemini:** `countTokens` (zählt nicht gegen das Anfrage-Kontingent).
+- **Ollama:** die Modelldaten werden einmal ohne Antwort verarbeitet (`/api/generate`, `prompt_eval_count`). Das dauert bei großen Modellen einige Sekunden. Passt der Export nicht ins Kontextfenster oder kam ein Teil aus Ollamas Zwischenspeicher, bleibt es bei der Schätzung.
+
+Eingabelimit: Gemini `inputTokenLimit` des Modells, Ollama das Kontextfenster (*Settings… → Context window*, höchstens die Kontextlänge des Modells). Ist der Export größer, erscheint eine rote Warnung und **Send ist gesperrt**: Die Meldung nennt Tokenzahl und Limit (SYS-REQ_US_15_02).
 
 Beide Werte stehen im Log: `export_tokens_est`, `export_tokens_exact`. Die tatsächlich verarbeiteten Tokens einer Anfrage (inkl. System-Prompt, Chat und Frage) stehen in `prompt_tokens`.
 
@@ -259,5 +271,78 @@ Beide Werte stehen im Log: `export_tokens_est`, `export_tokens_exact`. Die tats�
 | `Dokumente\SysML-AI-QA\exports\export_*.json` / `.sysml` | aktuelle Exporte (werden beim Schließen von CATIA gelöscht) |
 | `Dokumente\SysML-AI-QA\archive\exports\<export_sha>.json` / `.sysml` | jeder verwendete Export, genau der übertragene Inhalt; Dateiname = Logspalte `export_sha` |
 | `Dokumente\SysML-AI-QA\archive\prompts\<system_prompt_sha>.md` | jeder verwendete System-Prompt im Wortlaut |
-| `Dokumente\SysML-AI-QA\prompts\System_Prompt.md`, `System_Prompt_v2.md`, `System_Prompt_v2_native.md` | eigene, im Fenster bearbeitete Fassungen des System-Prompts |
-| `<Plugin-Ordner>\prompts\System_Prompt.md`, `System_Prompt_v2.md` | installierte Standardfassungen |
+| `<Log-Ordner>\json\<run_id>.json` | vollständiges Protokoll jeder Anfrage (siehe [`evaluation/README.md`](../evaluation/README.md#6-json-protokoll)); Log-Ordner = `Dokumente\SysML-AI-QA` oder unter *Settings… → Log folder* |
+| `Dokumente\SysML-AI-QA\prompts\System_Prompt*.md` | eigene, im Fenster bearbeitete Fassungen des System-Prompts (bleiben hier, auch wenn der Log-Ordner geändert wird) |
+| `<Plugin-Ordner>\prompts\System_Prompt.md`, `System_Prompt_v2_native.md` | installierte Standardfassungen für *Free question* |
+| `<Plugin-Ordner>\prompts\System_Prompt_Impact.md`, `System_Prompt_Impact_v2_native.md` | installierte Standardfassungen für *Impact analysis* |
+
+---
+
+## 8. Impact-Analyse: Szenario, Kennungen, Antwortschema
+
+### Änderungsszenario (SYS-REQ_US_08_03)
+
+Bei *Task: Impact analysis* steht vor dem Prompt:
+
+```
+# Change scenario
+Changed element: <Kennung> (name: <Name>, type: <Typ>)
+Type of change: Requirement text changed | Element deleted | Attribute value changed
+New value: <neuer Wert> | (not given)
+
+# Prompt
+<Prompt>
+```
+
+Name und Typ stehen nur, wenn das Plugin sie kennt (Element aus CATIA übernommen bzw. Name im Export). Standard-Prompt (`PromptLoader.DEFAULT_IMPACT_PROMPT`): *Determine all model elements that are affected by the change scenario above. Answer only with the JSON object described in the system prompt.*
+
+### Kennungen (SYS-REQ_US_05_01, SYS-REQ_US_05_02)
+
+| Format | Kennung eines Elements |
+| --- | --- |
+| SysML v1 (JSON export) | CATIA-Element-ID, Feld `id` im Export, z. B. `_2026x_1_643020b_1794400811629_740656_5085` |
+| SysML v2 (CATIA export) | qualifizierter Name, z. B. `RobotSystem::Power::battery` |
+
+**Unbenannte Elemente in SysML v2** bekommen den Namen `<qualifizierter Name des Besitzers>::<Schlüsselwort>_<n>`:
+
+- *Schlüsselwort* = Schlüsselwort der Deklaration, Leerzeichen durch `_` ersetzt, Definitionen mit `_def` (z. B. `part`, `use_case`, `connection`, `part_def`).
+- *n* zählt die unbenannten Elemente mit diesem Schlüsselwort im selben Besitzer, in der Reihenfolge des Textes, ab 1.
+- Beispiel: In `part def Drone { part : Battery; part : Battery; connection connect a to b; }` heißen die drei Elemente `Drone::part_1`, `Drone::part_2`, `Drone::connection_1`.
+
+Dieselbe Regel steht im Standard-System-Prompt für SysML v2, damit das LLM dieselben Kennungen bildet. Der ID-Check akzeptiert zusätzlich den früheren Namen vom Typ (`Drone::Battery`).
+
+### Antwortschema (SYS-REQ_US_12_01)
+
+Der Standard-System-Prompt verlangt genau ein JSON-Objekt ohne weiteren Text:
+
+```json
+{
+  "changed_element": "<Kennung des geänderten Elements>",
+  "affected_elements": [
+    {
+      "id": "<Kennung genau wie in den Modelldaten>",
+      "name": "<Name>",
+      "impact": "direct | indirect",
+      "dependency": "explicit | implicit",
+      "path": ["<Kennung des geänderten Elements>", "<Kennung>", "<Kennung dieses Elements>"],
+      "reason": "<ein Satz, warum das Element betroffen ist>"
+    }
+  ]
+}
+```
+
+| Feld | Bedeutung |
+| --- | --- |
+| `impact` | `direct` = ein Schritt vom geänderten Element, `indirect` = über andere Elemente (stehen in `path`) |
+| `dependency` | `explicit` = über modellierte Beziehungen, `implicit` = ohne modellierte Beziehung (Text, Werte oder Zweck hängen vom geänderten Element ab) |
+
+**Prüfung der Antwort** (`ImpactResult`, SYS-REQ_US_15_03): Pflicht sind nur das Array `affected_elements` und je Eintrag ein nicht leeres `id`. Ergebnis im Log (`json_status`):
+
+| Wert | Bedeutung |
+| --- | --- |
+| `valid` | die Antwort ist genau ein gültiges JSON-Objekt nach Schema |
+| `valid_extracted` | gültiges JSON, aber in ```` ```json ```` oder Text eingebettet – herausgelöst und ausgewertet |
+| `invalid` | leer, kein gültiges JSON oder Schema verletzt; das Fenster zeigt den Grund, `run_status = invalid_response`, die Rohantwort steht im Protokoll |
+
+Kennungen, die im Export nicht vorkommen, stehen in `unknown_ids` (JSON) bzw. `unknown_ids`/`ids_unknown` (CSV). Ob die Antwort *richtig* ist, bewertet das Plugin nicht (RB_SyS_06).
+

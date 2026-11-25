@@ -157,6 +157,17 @@ Das Fenster hat oben rechts Minimieren, Maximieren und Schließen und passt sich
 
 Wie es weitergeht und was jede Einstellung bedeutet, steht im **[Benutzerhandbuch](HANDBUCH.md)**.
 
+### Optional – lokales LLM mit Ollama (ab 3.6)
+
+Statt Gemini kann ein LLM auf dem eigenen Rechner antworten, ohne API-Key und ohne Kosten.
+
+1. Ollama installieren: <https://ollama.com/download> (Windows, macOS, Linux). Ollama läuft danach im Hintergrund unter `http://localhost:11434`.
+2. Ein Modell laden, z. B. in der Eingabeaufforderung: `ollama pull llama3.1:8b` (ohne Thinking) oder `ollama pull qwen3:8b` (mit Thinking). Größere Modelle brauchen mehr Arbeitsspeicher.
+3. Im Plugin-Fenster **Provider: Ollama (local)** wählen, **Refresh** zeigt die installierten Modelle.
+4. Unter **Settings…** lassen sich Adresse, **Context window** und **Timeout** ändern; **Test** prüft die Verbindung.
+
+Wichtig: Das **Context window** (Standard 32 768 Tokens) muss größer sein als die Modelldaten (Tokenzahl in der Statuszeile), sonst sperrt das Plugin *Send*. Ein größeres Fenster braucht mehr Arbeitsspeicher; lokale Modelle sind außerdem langsamer – bei Timeouts das Zeitlimit unter *Settings…* erhöhen.
+
 ---
 
 ## Weg B – Selbst bauen (Entwickler)

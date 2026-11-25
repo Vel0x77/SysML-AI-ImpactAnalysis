@@ -41,6 +41,7 @@ target/
 
 ### Build-Skript ###
 build/
+deploy.env
 
 ### Installationspaket ###
 dist/

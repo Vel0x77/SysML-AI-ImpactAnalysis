@@ -94,16 +94,19 @@ public class ShowExplanationAction extends MDAction {
     }
 
     private void checkApiKeyAndOpenDialog(Preferences prefs, Element focus) {
+        // Ein lokales LLM (Ollama) braucht keinen Schlüssel; der Gemini-Schlüssel lässt sich jederzeit unter "Settings…" eintragen.
+        boolean ollama = "ollama".equals(prefs.get(SysmlAiQaPlugin.PROVIDER_PREF, "gemini"));
         String apiKey = prefs.get(SysmlAiQaPlugin.API_KEY_PREF, "");
-        if (apiKey.isEmpty()) {
+        if (apiKey.isEmpty() && !ollama) {
             SysmlAiQaPlugin.askApiKey(prefs);
             apiKey = prefs.get(SysmlAiQaPlugin.API_KEY_PREF, "");
         }
-        if (!apiKey.isEmpty()) {
-            new ExplanationDialog(focus).setVisible(true);
-        } else {
-            Application.getInstance().getGUILog().log(SysmlAiQaPlugin.LOG_PREFIX + "Cancelled: no API key configured.");
+        if (apiKey.isEmpty() && !ollama) {
+            // Fenster trotzdem öffnen: dort lässt sich Ollama wählen oder der Schlüssel unter "Settings…" nachtragen
+            Application.getInstance().getGUILog().log(SysmlAiQaPlugin.LOG_PREFIX
+                    + "No Gemini API key configured – choose Ollama or enter a key under Settings….");
         }
+        new ExplanationDialog(focus).setVisible(true);
     }
 
     private static boolean isInTable(java.awt.Component c) {

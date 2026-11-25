@@ -122,6 +122,7 @@ public class DataExtractionService {
             try {
                 engine.addContext("project", currentProject);
                 engine.addContext("stringUtil", new StringCleaner());
+                engine.addContext("x", new ExportHelper());   // Werte + JSON-Escaping für die Templates
                 engine.addContext("debugUtil", new DebugLogger(log));
 
                 if (scope == Scope.FULL_MODEL) {

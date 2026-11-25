@@ -1,6 +1,21 @@
 # SysML AI Q&A – Benutzerhandbuch
 
-Dieses Handbuch erklärt das Plugin-Fenster nach der Installation: wo jede Einstellung ist, was sie bewirkt und welche Werte für Messungen sinnvoll sind. Stand: **Version 3.4**. Installiert und aktualisiert wird nach [`INSTALL.md`](INSTALL.md).
+Dieses Handbuch erklärt das Plugin-Fenster nach der Installation: wo jede Einstellung ist, was sie bewirkt und welche Werte für Messungen sinnvoll sind. Stand: **Version 3.4**, ergänzt um die Impact-Analyse von **3.6** (Abschnitt 0). Installiert und aktualisiert wird nach [`INSTALL.md`](INSTALL.md).
+
+## 0. Impact-Analyse (ab 3.6) – Kurzanleitung
+
+Seit 3.6 hat das Fenster oben zwei neue Felder: **Provider** (*Google Gemini (cloud)* oder *Ollama (local)*) und **Task** (*Impact analysis* oder *Free question*). *Free question* ist das bisherige Fragen-Fenster, wie in den Abschnitten 1–14 beschrieben. Die Bilder in diesem Handbuch zeigen noch das Fenster von 3.5.
+
+1. **Provider** und **AI model** wählen. Bei Ollama zeigt *Refresh* die installierten Modelle; Adresse, Kontextfenster und Zeitlimit stehen unter **Settings…** (dort auch der Gemini-API-Key und der Ordner für die Protokolle).
+2. *Context* und *Format* wählen, **Export model** klicken.
+3. **Change scenario:** das geänderte Element in CATIA markieren und **Use CATIA selection** klicken (oder die Kennung eintippen: SysML v1 = Element-ID, SysML v2 = qualifizierter Name). Darunter steht grün *found in the exported model*. **Type of change** wählen, optional **New value** eintragen (z. B. den neuen Anforderungstext).
+4. **System prompt** (Feld in der Mitte) und **Prompt** (unten) sind mit Standardtexten vorbelegt und lassen sich ändern. Der System-Prompt verlangt die Antwort als JSON nach einem festen Schema ([`EXPORTFORMATE.md` §8](docs/EXPORTFORMATE.md#8-impact-analyse-szenario-kennungen-antwortschema)). Eine geänderte Fassung wird beim Senden gespeichert; *Reset to default* stellt den Standard wieder her. *Default prompt* setzt den Prompt zurück.
+5. **Send.** Die Antwort zeigt die betroffenen Elemente mit Namen, *direct/indirect*, *explicit/implicit* und Begründung; Kennungen, die es im Modell nicht gibt, sind rot. Ist die Antwort kein gültiges JSON, erscheint *Invalid answer* mit dem Grund, die Rohantwort steht darunter.
+6. Jede Anfrage steht vollständig in `json/<run_id>.json` im Ergebnisordner (*Open results*), zusätzlich wie bisher in `answers_log.csv/.xlsx` ([`evaluation/README.md`](evaluation/README.md#6-json-protokoll)).
+
+Was gesperrt ist und warum: *Grounding*, *Upload model once* und *Fallback model* gibt es nur bei Gemini; *Thinking* nur bei Modellen, die es unterstützen; *Cite element IDs* und *Mention selected element* nur bei *Free question*. Sind die Modelldaten größer als das Eingabelimit des Modells (bei Ollama: das Kontextfenster), wird nicht gesendet; die Meldung nennt Tokenzahl und Limit.
+
+*Run test suite…* funktioniert auch bei der Impact-Analyse: Jeder Testfall nutzt das Änderungsszenario des Fensters, die Spalte *question* der CSV ist der Prompt.
 
 > **Zu den Bildern:** Das erste Bild ist ein echter Screenshot aus CATIA. Die übrigen zeigen das echte Plugin-Fenster mit einem kleinen Demo-Modell (Roboter mit Batterie, Antrieb, Chassis, drei Anforderungen und einem Testfall) und Beispielantworten. In CATIA sieht das Fenster je nach Windows-Design etwas anders aus. Aufbau und Beschriftungen sind gleich.
 

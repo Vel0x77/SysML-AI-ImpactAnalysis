@@ -7,7 +7,7 @@ Entwickelt im Projekt **„How well does AI understand the SysML model?“** –
 | | |
 | --- | --- |
 | **Plattform** | CATIA Magic / Magic Systems of Systems Architect 2026x, SysML-v1- und SysML-v2-Projekte |
-| **KI** | Google Gemini API (eigener, kostenloser API-Key) |
+| **KI** | Google Gemini API (eigener, kostenloser API-Key) oder lokales LLM über Ollama |
 | **Aktueller Stand** | Branch `feature/free-prompt-full-model` |
 
 ## Loslegen
@@ -40,7 +40,7 @@ Entwickelt im Projekt **„How well does AI understand the SysML model?“** –
 | `src/de/hm/sysmlaiqa/core/` | Start des Plugins, Menüs in Tree, Diagrammen, Tabellen und Menüleiste |
 | `src/de/hm/sysmlaiqa/ui/` | Fenster: Fragen, Einstellungen, Schnellfragen, Chat, API-Key |
 | `src/de/hm/sysmlaiqa/data_extraction/` | Modellexport als JSON über Velocity-Templates (ganzes Modell oder Umgebung eines Elements) |
-| `src/de/hm/sysmlaiqa/api/` | Gemini-Anbindung (Cache, Retry, Rate-Limits), System-Prompt, Testsuite, Protokoll, ID-Check |
+| `src/de/hm/sysmlaiqa/api/` | Gemini- und Ollama-Anbindung, System-Prompt, Änderungsszenario, Prüfung der JSON-Antwort, Testsuite, Protokoll (CSV/XLSX und JSON), ID-Check |
 | `resources/System_Prompt*.md` | Standard-System-Prompts für SysML v1 und SysML v2 aus CATIA (dazu der Prompt des früheren Formats „v2 aus v1 umgewandelt“) (im Plugin unter *System prompt…* änderbar) |
 | `docs/` | Exportformate, Lastenheft-Abdeckung, Bilder der Anleitungen |
 | `evaluation/` | Vorlage für Testfälle und Erklärung der Log-Spalten |
@@ -59,10 +59,13 @@ Paket: `de.hm.sysmlaiqa`, Plugin-ID: `de.hm.sysmlaiqa.plugin`, JAR: `sysml-ai-qa
 | `ExplanationDialog` | Hauptfenster: Einstellungen, Schnellfragen, Chat, Testsuite |
 | `DataExtractionService` | Export des Modells als JSON (ganzes Modell, Auswahl, Umgebung mit Tiefe) |
 | `GeminiExplanationService` | Anfragen an Gemini, Modell-Cache, Wiederholungen, Rate-Limits |
+| `OllamaExplanationService` | Anfragen an ein lokales LLM über Ollama (`/api/chat`), Modellliste, Fähigkeiten, Tokenzählung |
+| `ChangeScenario`, `ImpactResult` | Änderungsszenario der Impact-Analyse; Prüfung der Antwort gegen das JSON-Schema |
+| `JsonWriter` | JSON-Protokoll schreiben (ohne Zusatzbibliothek) |
 | `PromptLoader` | System-Prompt je Format laden (eigene Fassung, installiert, Standard) und Platzhalter füllen |
 | `SysmlV2Writer`, `Json` | SysML-v1-Export (JSON) in SysML-v2-Textnotation übersetzen (früheres Format, seit 3.5.2 nicht mehr wählbar) |
 | `SysmlV2Reader` | SysML-v2-Text aus CATIA lesen: Kennzahlen, qualifizierte Namen, Index für Schnellfragen |
-| `ElementPickerDialog`, `RequestDialog`, `SystemPromptDialog` | Auswahl von Paketen/Elementen, Anzeige der Anfrage, System-Prompt bearbeiten |
+| `ElementPickerDialog`, `RequestDialog`, `SettingsDialog` | Auswahl von Paketen/Elementen, Anzeige der Anfrage, Einstellungen (API-Key, Ollama, Zeitlimit, Log-Ordner) |
 | `TestSuite`, `Evaluation` | Testfälle aus CSV abarbeiten, Wiederholungen |
 | `EvaluationLog`, `EvaluationRecord` | Protokoll jeder Antwort (CSV) und Archiv von Prompt und Export |
 | `IdChecker`, `ModelIndex` | Zitierte Element-IDs prüfen, Modellstruktur für Schnellfragen |

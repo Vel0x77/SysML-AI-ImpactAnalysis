@@ -31,6 +31,35 @@ public interface ExplanationService {
     /** Anzahl bisheriger Frage/Antwort-Paare im aktuellen Chat. */
     default int previousTurns() { return 0; }
 
+    // ─── Fähigkeiten des Anbieters (für die Oberfläche) ─────────────────────
+
+    /** Anzeigename, z. B. "Google Gemini" oder "Ollama". */
+    String providerLabel();
+
+    /** Modelle des Anbieters für das Dropdown (leer bei Fehlern). */
+    default java.util.List<String> listAvailableModels() { return new java.util.ArrayList<>(); }
+
+    /** Exakte Tokenzahl der Modelldaten-Nachricht laut Anbieter, -1 = nicht möglich (SYS-REQ_US_03_02). */
+    default int countTokens(String model, String modelContent, String format) { return -1; }
+
+    /** Eingabelimit in Tokens, -1 = unbekannt (SYS-REQ_US_15_02). */
+    default int inputTokenLimit(String model) { return -1; }
+
+    /** true, wenn der Anbieter den Modellnamen nicht kennt. */
+    default boolean isUnknownModel(String model) { return false; }
+
+    /** Thinking-Einstellung möglich (SYS-REQ_US_07_02)? Darf eine Netzwerkabfrage auslösen – nicht im UI-Thread aufrufen. */
+    default boolean supportsThinking(String model) { return false; }
+
+    /** Grounding (Websuche) möglich (SYS-REQ_US_10_02)? */
+    default boolean supportsGrounding() { return false; }
+
+    /** Zulässiger Wertebereich der Temperature {min, max} (SYS-REQ_US_07_01). */
+    default double[] temperatureRange() { return new double[]{0.0, 2.0}; }
+
+    /** Empfänger für Statusmeldungen (Senden, Warten …); null = keiner. */
+    default void setStatusListener(java.util.function.Consumer<String> listener) { }
+
     /** Klartext dessen, was mit der nächsten Frage gesendet würde (FR3, NFR3). */
     RequestPreview preview(String question, String modelContent, String focusInfo, AskSettings settings);
 

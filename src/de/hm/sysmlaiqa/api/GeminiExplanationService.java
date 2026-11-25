@@ -58,8 +58,11 @@ public class GeminiExplanationService implements ExplanationService {
             "gemini-3.1-flash-lite"
     };
 
-    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(180);
+    /** Standard-Zeitlimit; tatsächlich gilt {@link AskSettings#timeoutSec} (SYS-REQ_US_15_01: 120 s). */
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(120);
     public static final String CANCELLED = "Cancelled by user.";
+    /** Der API-Schlüssel geht im Header statt in der URL mit – so taucht er in keiner Fehlermeldung auf (SYS-REQ_US_13_03). */
+    private static final String KEY_HEADER = "x-goog-api-key";
     private static final int CACHE_TTL_SEC = 3600;          // Upload gilt 60 min
     private static final long CACHE_SAFETY_MS = 2 * 60_000; // 2 min vor Ablauf neu hochladen
 
@@ -171,7 +174,7 @@ public class GeminiExplanationService implements ExplanationService {
         long start = System.currentTimeMillis();
         String apiKey = getApiKey();
         if (apiKey.isEmpty()) {
-            return Answer.error("No API key configured. Use \"API key...\" to enter one.", 0);
+            return Answer.error("No Gemini API key configured. Enter one under \"Settings…\" or choose the provider Ollama.", 0);
         }
 
         // cancelled wird hier bewusst NICHT zurückgesetzt: Ein Stop, der kurz vor dieser Anfrage kam
@@ -180,9 +183,10 @@ public class GeminiExplanationService implements ExplanationService {
         if (s.freshChat) resetConversation();
         int previousTurns = previousTurns();
         boolean firstInChat = conversationHistory.isEmpty();
-        String questionText = PromptLoader.buildQuestionMessage(focusInfo, question, firstInChat || !focusSentInChat);
+        String questionText = PromptLoader.buildQuestionMessage(focusInfo, question, firstInChat || !focusSentInChat,
+                s.isImpact() ? s.scenario : null);
         String questionTurn = contentJson("user", questionText);
-        String systemPrompt = PromptLoader.buildSystemPrompt(getBaseDirectory(), s.requireIds, s.format);
+        String systemPrompt = PromptLoader.buildSystemPrompt(getBaseDirectory(), s);
         String modelTurn = contentJson("user", PromptLoader.buildModelMessage(modelJson, s.format));
         String exportSha = Hashing.sha256Short(modelJson);
         String promptSha = Hashing.sha256Short(systemPrompt);
@@ -291,14 +295,37 @@ public class GeminiExplanationService implements ExplanationService {
         return new Answer(CANCELLED, "-", false, System.currentTimeMillis() - start, -1, -1, "CANCELLED");
     }
 
+    @Override
+    public String providerLabel() {
+        return "Google Gemini";
+    }
+
+    @Override
+    public boolean supportsGrounding() {
+        return true;
+    }
+
+    /**
+     * Thinking-Einstellung (thinkingConfig) gibt es ab Gemini 2.5; ältere Modelle und Gemma lehnen sie ab.
+     * Lehnt ein Modell eine Stufe trotzdem ab, wird einmal ohne gesendet (siehe ask).
+     */
+    @Override
+    public boolean supportsThinking(String model) {
+        String m = model == null ? "" : model.toLowerCase();
+        if (m.startsWith("models/")) m = m.substring(7);
+        if (m.startsWith("gemma") || m.startsWith("gemini-1") || m.startsWith("gemini-2.0") || m.startsWith("gemini-pro")) return false;
+        return m.startsWith("gemini");
+    }
+
     /** Liste der Modelle, die generateContent unterstützen (für das Dropdown). Leer bei Fehlern. */
+    @Override
     public List<String> listAvailableModels() {
         List<String> result = new ArrayList<>();
         String apiKey = getApiKey();
         if (apiKey.isEmpty()) return result;
         try {
             HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(API_BASE + "/models?pageSize=1000&key=" + apiKey))
+                    .uri(URI.create(API_BASE + "/models?pageSize=1000")).header(KEY_HEADER, apiKey)
                     .timeout(Duration.ofSeconds(20))
                     .GET().build();
             HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
@@ -385,10 +412,10 @@ public class GeminiExplanationService implements ExplanationService {
         body.append("\"ttl\":\"").append(CACHE_TTL_SEC).append("s\"}");
 
         HttpRequest req = HttpRequest.newBuilder()
-                .uri(URI.create(API_BASE + "/cachedContents?key=" + apiKey))
+                .uri(URI.create(API_BASE + "/cachedContents")).header(KEY_HEADER, apiKey)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
-                .timeout(REQUEST_TIMEOUT)
+                .timeout(Duration.ofSeconds(s.timeoutSec))
                 .build();
         log("Uploading model for " + model + " (cache, valid " + (CACHE_TTL_SEC / 60) + " min) ...");
         // Beim Upload nicht lange auf Limits warten: Klappt er nicht sofort, geht das Modell mit der Frage mit.
@@ -455,7 +482,7 @@ public class GeminiExplanationService implements ExplanationService {
     private void deleteCache(String name, String apiKey) {
         try {
             HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(API_BASE + "/" + name + "?key=" + apiKey))
+                    .uri(URI.create(API_BASE + "/" + name)).header(KEY_HEADER, apiKey)
                     .timeout(Duration.ofSeconds(20))
                     .DELETE().build();
             httpClient.send(req, HttpResponse.BodyHandlers.ofString());
@@ -548,7 +575,7 @@ public class GeminiExplanationService implements ExplanationService {
                 out.error = CANCELLED;
                 return out;
             } catch (java.net.http.HttpTimeoutException e) {
-                out.error = "Timeout: " + model + " did not answer within " + REQUEST_TIMEOUT.getSeconds() + " s. "
+                out.error = "Timeout: " + model + " did not answer within " + s.timeoutSec + " s. "
                         + "Try again, reduce \"Thinking\" or choose a smaller context.";
                 return out;
             } catch (java.io.IOException e) {
@@ -585,10 +612,10 @@ public class GeminiExplanationService implements ExplanationService {
     private Attempt callModel(String model, String body, String apiKey, AskSettings s, RetryStats stats, long requestTokens) {
         Attempt result = new Attempt();
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(API_BASE + "/models/" + model + ":generateContent?key=" + apiKey))
+                .uri(URI.create(API_BASE + "/models/" + model + ":generateContent")).header(KEY_HEADER, apiKey)
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body))
-                .timeout(REQUEST_TIMEOUT)
+                .timeout(Duration.ofSeconds(s.timeoutSec))
                 .build();
         log("Sending question to " + model + " (" + String.format("%.1f", body.length() / 1024.0) + " KB) ...");
         long t0 = System.currentTimeMillis();
@@ -641,7 +668,7 @@ public class GeminiExplanationService implements ExplanationService {
             return result;
         }
         if ((status == 400 || status == 403) && (resp.contains("API_KEY_INVALID") || resp.contains("API key not valid"))) {
-            result.error = "Invalid API key (HTTP " + status + "). Enter a new one via \"API key...\".";
+            result.error = "Invalid API key (HTTP " + status + "). Enter a new one under \"Settings…\".";
             result.fatal = true;
             return result;
         }
@@ -794,13 +821,14 @@ public class GeminiExplanationService implements ExplanationService {
      * Exakte Tokenzahl der Modelldaten-Nachricht laut Google (countTokens; zählt nicht gegen das Anfrage-Kontingent).
      * @return Tokens oder -1, wenn die Zählung nicht möglich war
      */
+    @Override
     public int countTokens(String model, String modelContent, String format) {
         String apiKey = getApiKey();
         if (apiKey.isEmpty()) return -1;
         String body = "{\"contents\":[" + contentJson("user", PromptLoader.buildModelMessage(modelContent, format)) + "]}";
         try {
             HttpRequest req = HttpRequest.newBuilder()
-                    .uri(URI.create(API_BASE + "/models/" + model + ":countTokens?key=" + apiKey))
+                    .uri(URI.create(API_BASE + "/models/" + model + ":countTokens")).header(KEY_HEADER, apiKey)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body))
                     .timeout(Duration.ofSeconds(60))
@@ -820,11 +848,13 @@ public class GeminiExplanationService implements ExplanationService {
     private final Set<String> unknownModels = new HashSet<>();
 
     /** true, wenn Google den Modellnamen nicht kennt (HTTP 404 bei {@link #inputTokenLimit(String)}). */
+    @Override
     public boolean isUnknownModel(String model) {
         synchronized (unknownModels) { return unknownModels.contains(model); }
     }
 
     /** Eingabelimit des Modells in Tokens laut Google (einmal abgefragt, dann gemerkt); -1 = unbekannt. */
+    @Override
     public int inputTokenLimit(String model) {
         synchronized (inputLimits) {
             Integer v = inputLimits.get(model);
@@ -835,7 +865,7 @@ public class GeminiExplanationService implements ExplanationService {
         if (!apiKey.isEmpty()) {
             try {
                 HttpRequest req = HttpRequest.newBuilder()
-                        .uri(URI.create(API_BASE + "/models/" + model + "?key=" + apiKey))
+                        .uri(URI.create(API_BASE + "/models/" + model)).header(KEY_HEADER, apiKey)
                         .timeout(Duration.ofSeconds(20))
                         .GET().build();
                 HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
@@ -859,17 +889,20 @@ public class GeminiExplanationService implements ExplanationService {
     @Override
     public RequestPreview preview(String question, String modelContent, String focusInfo, AskSettings s) {
         RequestPreview p = new RequestPreview();
-        PromptLoader.Template tpl = PromptLoader.loadTemplate(getBaseDirectory(), s.format);
-        p.systemPrompt = PromptLoader.fill(tpl.text, s.requireIds, s.format);
+        PromptLoader.Template tpl = PromptLoader.loadTemplate(getBaseDirectory(), s.format, s.task);
+        p.systemPrompt = PromptLoader.fill(tpl.text, s.requireIds && !s.isImpact(), s.format);
         p.systemPromptSource = tpl.source + (tpl.file != null ? " (" + tpl.file.getAbsolutePath() + ")" : "");
         p.modelMessage = PromptLoader.buildModelMessage(modelContent, s.format);
         boolean fresh = s.freshChat || s.repetitions > 1;
         if (!fresh) p.history.addAll(historyTexts);
         boolean firstInChat = fresh || conversationHistory.isEmpty();
-        p.questionMessage = PromptLoader.buildQuestionMessage(focusInfo, question, firstInChat || !focusSentInChat);
+        p.questionMessage = PromptLoader.buildQuestionMessage(focusInfo, question, firstInChat || !focusSentInChat,
+                s.isImpact() ? s.scenario : null);
         String thinking = effectiveThinking(s.model, s.thinkingLevel);
-        p.generationConfig = "model: " + s.model + "\ntemperature: " + s.temperature + "\nmaxOutputTokens: " + s.maxOutputTokens
-                + "\nthinkingLevel: " + thinking + "\ngrounding (Google Search): " + (s.grounding ? "on" : "off");
+        p.generationConfig = "provider: Google Gemini\nmodel: " + s.model + "\ntemperature: " + s.temperature
+                + "\nmaxOutputTokens: " + s.maxOutputTokens
+                + "\nthinkingLevel: " + thinking + "\ngrounding (Google Search): " + (s.grounding ? "on" : "off")
+                + "\ntimeout: " + s.timeoutSec + " s";
         p.transferNote = s.cacheModel
                 ? "System prompt and model data are uploaded once (Gemini cache) and then referenced; the content is identical."
                 : "System prompt and model data are sent with every request.";
@@ -1026,6 +1059,7 @@ public class GeminiExplanationService implements ExplanationService {
     /** Empfänger für Statusmeldungen (Hochladen, Senden, Warten auf Limits); das Fenster zeigt sie live an. */
     private volatile java.util.function.Consumer<String> statusListener;
 
+    @Override
     public void setStatusListener(java.util.function.Consumer<String> listener) {
         statusListener = listener;
     }

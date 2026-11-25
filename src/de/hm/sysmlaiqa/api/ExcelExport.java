@@ -36,7 +36,7 @@ public final class ExcelExport {
             {"question", 45}, {"expected_answer", 35}, {"answer", 75}, {"rating", 17}, {"rating_notes", 30},
             {"model_version", 22}, {"success", 11}, {"duration_s", 13},
             {"prompt_tokens", 14}, {"answer_tokens", 14}, {"thoughts_tokens", 15}, {"total_tokens", 14},
-            {"ids_unknown", 14},
+            {"ids_unknown", 14}, {"run_status", 15}, {"affected_count", 14},
     };
 
     /** Spalten mit Zahlen (werden in Excel als Zahl gespeichert, damit Filter und Summen funktionieren). */
@@ -109,6 +109,17 @@ public final class ExcelExport {
                 {"unknown_ids", "Die erfundenen IDs"},
                 {"answer_sha", "Prüfsumme der Antwort – gleiche Prüfsumme = wortgleiche Antwort"},
                 {"plugin_version", "Version des Plugins"},
+                {"run_uid", "Eindeutige Lauf-ID dieser Anfrage = Dateiname des JSON-Protokolls (json/<run_uid>.json)"},
+                {"run_status", "success / failed / cancelled / invalid_response (Antwort ohne gültiges JSON nach Schema)"},
+                {"provider", "LLM-Anbieter: gemini oder ollama"},
+                {"task", "impact = Impact-Analyse mit Änderungsszenario, qa = freie Frage"},
+                {"change_element", "Änderungsszenario: Kennung des geänderten Elements (v1: Element-ID, v2: qualifizierter Name)"},
+                {"change_type", "Änderungsszenario: Art der Änderung"},
+                {"change_new_value", "Änderungsszenario: neuer Wert (leer = nicht angegeben)"},
+                {"json_status", "valid / valid_extracted (aus Text oder ```json herausgelöst) / invalid"},
+                {"affected_count", "Anzahl betroffener Elemente laut Antwort"},
+                {"affected_ids", "Kennungen der betroffenen Elemente laut Antwort (Leerzeichen-getrennt)"},
+                {"json_log", "Dateiname des vollständigen JSON-Protokolls im Ordner json/"},
         };
         for (String[] r : d) DESCRIPTION.put(r[0], r[1]);
     }

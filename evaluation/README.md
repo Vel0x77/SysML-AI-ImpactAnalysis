@@ -24,10 +24,11 @@ Im Dialog: mehrere Modelle mit Komma trennen (z. B. `gemini-3.8-flash, gemini-3.
 - Der Testlauf nutzt Format (SysML v1 oder SysML-v2-Modell aus CATIA), Umfang und System-Prompt, wie sie gerade im Fenster eingestellt sind.
 
 ## 3. Ergebnisse
-Ordner `Dokumente/SysML-AI-QA/` (Button „Open results“):
+Ordner `Dokumente/SysML-AI-QA/` oder der unter *Settings… → Log folder* gewählte Ordner (Button „Open results“):
 
 | Datei | Inhalt |
 |---|---|
+| `json/<run_id>.json` | **vollständiges Protokoll jeder Anfrage** als JSON, auch fehlgeschlagene und abgebrochene (siehe [§6](#6-json-protokoll)) |
 | `runs/run_<datum-zeit>.xlsx` | ein Testlauf, formatiert für Excel – **diese Datei bewerten** |
 | `answers_log.xlsx` | alles, auch Chat-Fragen (`run_id = chat`), formatiert – wird nach jeder Antwort neu erzeugt |
 | `runs/run_<datum-zeit>.csv`, `answers_log.csv` | dieselben Daten als Rohdaten (Quelle für die .xlsx, für Auswertungen mit Python/R) |
@@ -53,6 +54,21 @@ Neu ab 3.3 bzw. 3.3.1 (Lastenheft FR11):
 | `relation_depth`, `neighbour_depth` | *Depth* bei *Selected element + surroundings* (sonst leer) |
 | `tool_tokens` | Tokens der Google-Suche (nur bei Grounding) |
 | `total_tokens` | insgesamt verbrauchte Tokens der Anfrage laut Google (Eingabe inkl. Cache + Antwort + Denken + Suche) |
+
+Neu ab 3.6 (Impact-Analyse):
+
+| Spalte | Inhalt |
+|---|---|
+| `run_uid` | eindeutige Lauf-ID der Anfrage = Dateiname des JSON-Protokolls (`json_log`) |
+| `run_status` | `success`, `failed`, `cancelled` oder `invalid_response` (Antwort ohne gültiges JSON nach Schema) |
+| `provider` | `gemini` oder `ollama` |
+| `task` | `impact` (Impact-Analyse) oder `qa` (freie Frage) |
+| `change_element`, `change_type`, `change_new_value` | Änderungsszenario |
+| `json_status` | `valid`, `valid_extracted` oder `invalid` (siehe [`EXPORTFORMATE.md` §8](../docs/EXPORTFORMATE.md#8-impact-analyse-szenario-kennungen-antwortschema)) |
+| `affected_count`, `affected_ids` | betroffene Elemente laut Antwort |
+| `json_log` | Dateiname des JSON-Protokolls |
+
+Bei der Impact-Analyse zählen `ids_cited`/`ids_unknown`/`unknown_ids` die Kennungen aus `affected_elements`.
 
 Die `.xlsx` hat zusätzlich das Blatt **Tokens** mit Summen je antwortendem Modell (`model_version`) und insgesamt. Unbekannte Tokenzahlen (z. B. bei Fehlern) sind leer statt `-1`, damit Summen stimmen.
 
@@ -81,3 +97,41 @@ Grenzen:
 
 ## 5. Reproduzierbarkeit
 Zwei Antworten sind nur dann direkt vergleichbar, wenn `system_prompt_sha`, `export_sha` (enthält Format und Umfang), `model_version`, `thinking_used`, `temperature`, `max_tokens`, `grounding`, `require_ids`, `previous_turns` und `focus_element` gleich sind. `model_transfer` (Cache oder inline) ändert den Gesprächsaufbau nicht – sollte sich trotzdem ein Unterschied zeigen, ist das eine Beobachtung wert. Variiert pro Experiment genau **eine** Größe, z. B. nur `model_used` oder nur das Testmodell.
+
+## 6. JSON-Protokoll
+
+Für jede gesendete Anfrage schreibt das Plugin `json/<run_id>.json` (UTF-8, mit jedem Standard-JSON-Parser lesbar). Auch fehlgeschlagene und abgebrochene Anfragen werden protokolliert; nicht gesendete (z. B. Export über dem Token-Limit) nicht. API-Schlüssel stehen nie in den Dateien.
+
+| Feld | Inhalt |
+| --- | --- |
+| `run_id` | eindeutige Lauf-ID, z. B. `20261124-153012-123-a3f9` (= Dateiname, CSV-Spalte `run_uid`) |
+| `timestamp` | ISO 8601 mit Zeitzone, z. B. `2026-11-24T15:30:12.123+01:00` |
+| `plugin_version` | Version des Plugins |
+| `status` | `success`, `failed`, `cancelled`, `invalid_response` |
+| `error` | Fehlermeldung bzw. Grund für `invalid_response`, sonst leer |
+| `test_run_id`, `test_id`, `category`, `repetition` | Testlauf (`chat` bei Einzelanfragen), Testfall, Wiederholung |
+| `task` | `impact` oder `qa` |
+| `llm` | `provider`, `model_requested`, `model_used`, `model_version` |
+| `parameters` | `temperature`, `max_output_tokens`, `thinking_level`, `thinking_used`, `num_ctx` (nur Ollama), `timeout_s`, `fresh_chat`, `allow_fallback`, `upload_once`, `require_ids`, `repetitions` |
+| `grounding` | Grounding an/aus |
+| `system_prompt` | `sha`, `source` (`default`/`installed`/`custom`) und `text` – der System-Prompt im Wortlaut, wie gesendet |
+| `prompt` | Prompt bzw. Frage aus dem Eingabefeld |
+| `change_scenario` | `element_id`, `element_name`, `element_type`, `change_type`, `new_value` (`null` = nicht angegeben); `null` bei freien Fragen |
+| `focus_element` | bei freien Fragen mit *Mention selected element*, sonst `null` |
+| `user_message` | exakte letzte Nachricht an das LLM (Szenario + Prompt bzw. Frage) |
+| `previous_turns` | Frage/Antwort-Paare davor im selben Chat |
+| `model_export` | `format`, `scope`, `scope_detail`, `relation_depth`, `neighbour_depth`, `sha`, `file`, `element_count`, `relation_count`, `size_kb` und `content` – **der exakte Modellexport** |
+| `tokens` | `export_estimated`, `export_exact`, `export_exact_model`, `prompt`, `cached`, `answer`, `thoughts`, `tool`, `total` (`null` = unbekannt) |
+| `response` | `text` (**vollständige Rohantwort**), `finish_reason`, `duration_s`, `rate_limit_wait_s`, `model_transfer`, `note` |
+| `result` | Impact-Analyse: `json_status`, `error`, `changed_element`, `affected_ids`, `unknown_ids`, `parsed` (die geparste Antwort). Freie Frage mit ID-Check: `ids_cited`, `unknown_ids`. Sonst `null` |
+
+Auswertung z. B. mit Python:
+
+```python
+import json, glob
+runs = [json.load(open(f, encoding="utf-8")) for f in glob.glob("json/*.json")]
+ok = [r for r in runs if r["task"] == "impact" and r["status"] == "success"]
+for r in ok:
+    print(r["change_scenario"]["element_id"], r["llm"]["model_used"], r["result"]["affected_ids"])
+```
+

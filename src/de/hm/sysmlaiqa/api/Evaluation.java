@@ -25,7 +25,9 @@ public final class Evaluation {
         s.modelTokens = export.exactTokens >= 0 && settings.model.equals(export.exactTokensModel)
                 ? export.exactTokens : export.approxTokens();
 
-        PromptLoader.Template tpl = PromptLoader.loadTemplate(GeminiExplanationService.getBaseDirectory(), s.format);
+        if (!s.isImpact()) s.scenario = null;
+        if (s.isImpact()) s.requireIds = false;   // Kennungen stehen ohnehin im JSON
+        PromptLoader.Template tpl = PromptLoader.loadTemplate(GeminiExplanationService.getBaseDirectory(), s.format, s.task);
         String systemPrompt = PromptLoader.fill(tpl.text, s.requireIds, s.format);
 
         EvaluationRecord r = new EvaluationRecord();
@@ -37,19 +39,27 @@ public final class Evaluation {
         r.export = export;
         r.systemPromptSha = Hashing.sha256Short(systemPrompt);
         r.systemPromptSource = tpl.source;
+        r.systemPrompt = systemPrompt;
         if (testCase != null) {
             r.testId = testCase.id;
             r.category = testCase.category;
             r.expectedAnswer = testCase.expectedAnswer;
         }
 
-        r.answer = service.ask(question, export.content, focusInfo, s);
-        if (r.answer.success) {
+        r.answer = service.ask(question, export.content, s.isImpact() ? null : focusInfo, s);
+        if (r.answer.success && s.isImpact()) {
+            // SYS-REQ_US_15_03: Antwort gegen das JSON-Schema prüfen; die Rohantwort bleibt im Protokoll
+            r.impact = ImpactResult.check(r.answer.text, export.knownIds);
+            if (r.impact.isValid()) r.idCheck = new IdChecker.Result(new java.util.ArrayList<>(r.impact.affectedIds),
+                    new java.util.ArrayList<>(r.impact.unknownIds));
+        } else if (r.answer.success) {
             r.idCheck = IdChecker.check(r.answer.text, export.knownIds);
         }
 
         EvaluationLog.archive(r.systemPromptSha, systemPrompt, export);
-        r.logWarning = EvaluationLog.append(r, runFile);
+        String jsonWarning = EvaluationLog.writeJson(r);   // zuerst: die CSV verweist auf die JSON-Datei
+        String csvWarning = EvaluationLog.append(r, runFile);
+        r.logWarning = jsonWarning == null ? csvWarning : csvWarning == null ? jsonWarning : jsonWarning + " " + csvWarning;
         return r;
     }
 }

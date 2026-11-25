@@ -33,13 +33,17 @@ public class PromptLoader {
     public static final String SOURCE_INSTALLED = "installed";
     public static final String SOURCE_DEFAULT = "default";
 
+    /** Hinweis im v1-Prompt: der Export (ab v8.0) lässt leere Felder weg. */
+    static final String V1_OMITTED_FIELDS =
+            "Fields without a value are omitted: a missing field means the value is not set in the model.";
+
     /** Standard für SysML v1 – inhaltlich identisch zu resources/System_Prompt.md. */
     static final String DEFAULT_V1 =
             "You are an assistant for SysML v1 models created in CATIA Magic.\n"
                     + "With the first user message you receive the model as a JSON export: a flat list of elements, "
                     + "each with id, name, type, stereotypes, owner_id, documentation, values and relations "
                     + "(outgoing_relations, routing_details, association_ends, connector_details). "
-                    + "Relations reference other elements by id.\n"
+                    + "Relations reference other elements by id. " + V1_OMITTED_FIELDS + "\n"
                     + "Answer the user's questions about this model. Base your answers on the model data.\n"
                     + "{idInstruction}\n";
 
@@ -60,6 +64,62 @@ public class PromptLoader {
                     + "If the model consists of several files, each file starts with a line \"// ===== File: <name> =====\".\n"
                     + "Answer the user's questions about this model. Base your answers on the model data.\n"
                     + "{idInstruction}\n";
+
+    /** Antwortschema der Impact-Analyse (SYS-REQ_US_12_01), dokumentiert in docs/EXPORTFORMATE.md. */
+    static final String IMPACT_SCHEMA =
+            "Answer with exactly one JSON object and nothing else - no Markdown, no code fences, no text before or after it. Schema:\n"
+                    + "{\n"
+                    + "  \"changed_element\": \"<identifier of the changed element>\",\n"
+                    + "  \"affected_elements\": [\n"
+                    + "    {\n"
+                    + "      \"id\": \"<identifier exactly as in the model data>\",\n"
+                    + "      \"name\": \"<name of the element>\",\n"
+                    + "      \"impact\": \"direct | indirect\",\n"
+                    + "      \"dependency\": \"explicit | implicit\",\n"
+                    + "      \"path\": [\"<identifier of the changed element>\", \"<identifier>\", \"<identifier of this element>\"],\n"
+                    + "      \"reason\": \"<one sentence why this element is affected>\"\n"
+                    + "    }\n"
+                    + "  ]\n"
+                    + "}\n"
+                    + "Rules: list each affected element once; do not list the changed element itself; use only identifiers that occur "
+                    + "in the model data; \"direct\" = one step from the changed element, \"indirect\" = through other elements "
+                    + "(list them in \"path\"); \"explicit\" = through modelled relations, \"implicit\" = without a modelled relation "
+                    + "(e.g. the text or a value depends on the changed element). If no element is affected, return an empty list.\n";
+
+    /** Impact-Analyse, SysML v1 – inhaltlich identisch zu resources/System_Prompt_Impact.md. */
+    static final String DEFAULT_IMPACT_V1 =
+            "You are an assistant for change impact analysis of SysML v1 models created in CATIA Magic.\n"
+                    + "With the first user message you receive the model as a JSON export: a flat list of elements, "
+                    + "each with id, name, type, stereotypes, owner_id, documentation, values and relations "
+                    + "(outgoing_relations, routing_details, association_ends, connector_details). "
+                    + "Relations reference other elements by id. The identifier of an element is its id. " + V1_OMITTED_FIELDS + "\n"
+                    + "The user describes a change scenario: the changed element (its id), the type of change and optionally the new value.\n"
+                    + "Determine every model element that is affected by this change, directly or indirectly. Consider explicit "
+                    + "dependencies (modelled relations such as deriveReqt, satisfy, verify, refine, trace, allocate, generalization, "
+                    + "ownership, typing, connectors) and implicit dependencies (no modelled relation, but the text, values or purpose "
+                    + "of the element depend on the changed element). Base your answer on the model data only.\n"
+                    + IMPACT_SCHEMA;
+
+    /** Impact-Analyse, SysML v2 aus CATIA – inhaltlich identisch zu resources/System_Prompt_Impact_v2_native.md. */
+    static final String DEFAULT_IMPACT_V2_NATIVE =
+            "You are an assistant for change impact analysis of SysML v2 models created in CATIA Magic.\n"
+                    + "With the first user message you receive the model in SysML v2 textual notation, as exported by CATIA Magic. "
+                    + "If the model consists of several files, each file starts with a line \"// ===== File: <name> =====\".\n"
+                    + "The identifier of an element is its qualified name, e.g. RobotSystem::Power::battery. An element without a name "
+                    + "is identified as <qualified name of its owner>::<keyword>_<n>: the keyword of its declaration with spaces replaced "
+                    + "by underscores (e.g. part, use_case, connection, part_def), and n counts the unnamed elements with this keyword "
+                    + "inside the same owner in the order of the text, starting at 1 (e.g. RobotSystem::connection_1).\n"
+                    + "The user describes a change scenario: the changed element (its qualified name), the type of change and optionally the new value.\n"
+                    + "Determine every definition and usage that is affected by this change, directly or indirectly. Consider explicit "
+                    + "dependencies (membership, specialization, typing, redefinition, subsetting, satisfy, verify, derivation, "
+                    + "allocation, connections, flows, bindings, dependencies) and implicit dependencies (no modelled relation, but the "
+                    + "text, attribute values or purpose of the element depend on the changed element). Base your answer on the model data only.\n"
+                    + IMPACT_SCHEMA;
+
+    /** Standard-Prompt (Eingabefeld "Prompt") der Impact-Analyse (SYS-REQ_US_09_02). */
+    public static final String DEFAULT_IMPACT_PROMPT =
+            "Determine all model elements that are affected by the change scenario above. "
+                    + "Answer only with the JSON object described in the system prompt.";
 
     /** Wird angehängt (oder ersetzt {idInstruction}), wenn "Cite IDs" aktiv ist. */
     static final String ID_INSTRUCTION =
@@ -86,6 +146,12 @@ public class PromptLoader {
                     + "{answerStyle}\n"
                     + "{idInstruction}"));
 
+    static {
+        // Standardfassungen vor dem Hinweis auf weggelassene Felder (bis Export v7.4)
+        LEGACY_DEFAULTS.add(normalize(DEFAULT_V1.replace(" " + V1_OMITTED_FIELDS, "")));
+        LEGACY_DEFAULTS.add(normalize(DEFAULT_IMPACT_V1.replace(" " + V1_OMITTED_FIELDS, "")));
+    }
+
     /** Ergebnis: Vorlage (mit Platzhaltern) und woher sie stammt. */
     public static class Template {
         public final String text;
@@ -100,49 +166,80 @@ public class PromptLoader {
     }
 
     public static String fileName(String format) {
+        return fileName(format, AskSettings.TASK_QA);
+    }
+
+    /** Dateiname des System-Prompts je Format und Aufgabe (Impact-Analyse / freie Frage). */
+    public static String fileName(String format, String task) {
+        if (AskSettings.TASK_IMPACT.equals(task)) {
+            return ModelExport.FORMAT_V1.equals(format) ? "System_Prompt_Impact.md" : "System_Prompt_Impact_v2_native.md";
+        }
         if (ModelExport.FORMAT_V2_NATIVE.equals(format)) return "System_Prompt_v2_native.md";
         return ModelExport.FORMAT_V2.equals(format) ? "System_Prompt_v2.md" : "System_Prompt.md";
     }
 
     /** Ordner für die im Fenster bearbeiteten Prompts (ohne Administratorrechte beschreibbar). */
     public static File customDir() {
-        return new File(EvaluationLog.getBaseDir(), PROMPT_DIR);
+        return new File(EvaluationLog.getDefaultBaseDir(), PROMPT_DIR);
     }
 
     public static File customFile(String format) {
-        return new File(customDir(), fileName(format));
+        return customFile(format, AskSettings.TASK_QA);
+    }
+
+    public static File customFile(String format, String task) {
+        return new File(customDir(), fileName(format, task));
     }
 
     public static String builtinDefault(String format) {
+        return builtinDefault(format, AskSettings.TASK_QA);
+    }
+
+    public static String builtinDefault(String format, String task) {
+        if (AskSettings.TASK_IMPACT.equals(task)) {
+            return ModelExport.FORMAT_V1.equals(format) ? DEFAULT_IMPACT_V1 : DEFAULT_IMPACT_V2_NATIVE;
+        }
         if (ModelExport.FORMAT_V2_NATIVE.equals(format)) return DEFAULT_V2_NATIVE;
         return ModelExport.FORMAT_V2.equals(format) ? DEFAULT_V2 : DEFAULT_V1;
     }
 
-    /** Aktuelle Vorlage (noch mit Platzhaltern) – das, was der Nutzer im Fenster sieht und bearbeitet. */
     public static Template loadTemplate(File baseDir, String format) {
-        File custom = customFile(format);
+        return loadTemplate(baseDir, format, AskSettings.TASK_QA);
+    }
+
+    /** Aktuelle Vorlage (noch mit Platzhaltern) – das, was der Nutzer im Fenster sieht und bearbeitet. */
+    public static Template loadTemplate(File baseDir, String format, String task) {
+        File custom = customFile(format, task);
         String text = read(custom);
         if (text != null) return new Template(text, SOURCE_CUSTOM, custom);
-        File installed = new File(baseDir, PROMPT_DIR + File.separator + fileName(format));
+        File installed = new File(baseDir, PROMPT_DIR + File.separator + fileName(format, task));
         text = read(installed);
         // Unveränderte Standardfassung (aktuell oder aus einer älteren Version) zählt als "default"
         if (text != null && !LEGACY_DEFAULTS.contains(normalize(text))
-                && !normalize(text).equals(normalize(builtinDefault(format)))) {
+                && !normalize(text).equals(normalize(builtinDefault(format, task)))) {
             return new Template(text, SOURCE_INSTALLED, installed);
         }
-        return new Template(builtinDefault(format), SOURCE_DEFAULT, null);
+        return new Template(builtinDefault(format, task), SOURCE_DEFAULT, null);
+    }
+
+    public static void saveCustom(String format, String text) throws IOException {
+        saveCustom(format, AskSettings.TASK_QA, text);
     }
 
     /** Speichert die im Fenster bearbeitete Fassung. */
-    public static void saveCustom(String format, String text) throws IOException {
-        File f = customFile(format);
+    public static void saveCustom(String format, String task, String text) throws IOException {
+        File f = customFile(format, task);
         f.getParentFile().mkdirs();
         Files.writeString(f.toPath(), text, StandardCharsets.UTF_8);
     }
 
-    /** Eigene Fassung löschen -> wieder installierte bzw. Standardfassung. */
     public static boolean resetCustom(String format) {
-        File f = customFile(format);
+        return resetCustom(format, AskSettings.TASK_QA);
+    }
+
+    /** Eigene Fassung löschen -> wieder installierte bzw. Standardfassung. */
+    public static boolean resetCustom(String format, String task) {
+        File f = customFile(format, task);
         return !f.exists() || f.delete();
     }
 
@@ -154,6 +251,11 @@ public class PromptLoader {
     /** Fertiger System-Prompt, genau so, wie er an die KI geht. */
     public static String buildSystemPrompt(File baseDir, boolean requireIds, String format) {
         return fill(loadTemplate(baseDir, format).text, requireIds, format);
+    }
+
+    /** Fertiger System-Prompt für die Einstellungen einer Anfrage (Format und Aufgabe). */
+    public static String buildSystemPrompt(File baseDir, AskSettings s) {
+        return fill(loadTemplate(baseDir, s.format, s.task).text, s.requireIds && !s.isImpact(), s.format);
     }
 
     /** Platzhalter ersetzen. */
@@ -191,7 +293,19 @@ public class PromptLoader {
      * und nur, wenn "Mention selected element" an ist (focusInfo != null).
      */
     public static String buildQuestionMessage(String focusInfo, String question, boolean firstInChat) {
+        return buildQuestionMessage(focusInfo, question, firstInChat, null);
+    }
+
+    /**
+     * Wie oben; bei einer Impact-Analyse (scenario != null) steht zuerst das Änderungsszenario (SYS-REQ_US_08_03),
+     * danach der Prompt. Das ausgewählte Element ("Mention selected element") gibt es nur bei freien Fragen.
+     */
+    public static String buildQuestionMessage(String focusInfo, String question, boolean firstInChat, ChangeScenario scenario) {
         StringBuilder sb = new StringBuilder();
+        if (scenario != null) {
+            sb.append(scenario.toMessage()).append("\n\n# Prompt\n").append(question);
+            return sb.toString();
+        }
         if (firstInChat && focusInfo != null && !focusInfo.isBlank()) {
             sb.append("# Currently selected element\n").append(focusInfo).append("\n\n");
         }

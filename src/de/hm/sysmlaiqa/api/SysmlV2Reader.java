@@ -67,6 +67,7 @@ public final class SysmlV2Reader {
         Map<String, String> idByName = new HashMap<>(); // einfacher und qualifizierter Name -> id
         List<String[]> pending = new ArrayList<>();      // {type, sourceExpr, targetExpr, scopeId}
         int counter = 0;
+        Map<String, Integer> unnamedCount = new HashMap<>();   // "Besitzer|Schlüsselwort" -> bisher unbenannte
 
         // Anweisungen an ; { } trennen, Klammern verfolgen
         StringBuilder stmt = new StringBuilder();
@@ -101,10 +102,15 @@ public final class SysmlV2Reader {
                     }
                     String shortName = unquote(d.group(3));
                     String rest = rest0;
+                    String alias = "";
                     if (name.isEmpty() && shortName.isEmpty()) {
-                        // anonyme Usage, z. B. "part : Battery;" – Name vom Typ ableiten
+                        // Unbenanntes Element (SYS-REQ_US_05_02): <Besitzer>::<Schlüsselwort>_<n>, n zählt je Besitzer und
+                        // Schlüsselwort in Textreihenfolge ab 1, z. B. "part : Battery;" in Drone -> Drone::part_1.
+                        // Dieselbe Regel steht im Standard-Prompt, damit das LLM dieselben Kennungen bildet.
+                        name = unnamedName(kw, def, scopeQ, unnamedCount);
+                        // Früher wurde der Name vom Typ abgeleitet – bleibt als zusätzlicher Name für den ID-Check gültig
                         Matcher t = TYPED.matcher(" " + rest);
-                        name = t.find() ? lastSegment(unquote(t.group(1))) : "";
+                        alias = t.find() ? lastSegment(unquote(t.group(1))) : "";
                     }
                     String label = name.isEmpty() ? shortName : name;
                     String q = scopeQ.isEmpty() ? label : (label.isEmpty() ? scopeQ : scopeQ + "::" + label);
@@ -112,6 +118,7 @@ public final class SysmlV2Reader {
                     r.declarations++;
                     String type = mapType(kw, def);
                     r.index.elements.put(id, new ModelIndex.Elem(id, label, type, scopeId, new ArrayList<>()));
+                    if (!alias.isEmpty()) r.names.add(scopeQ.isEmpty() ? alias : scopeQ + "::" + alias);
                     if (!label.isEmpty()) {
                         addNames(r.names, q);
                         idByName.putIfAbsent(label, id);
@@ -197,6 +204,16 @@ public final class SysmlV2Reader {
             case "package": case "library package": return "Package";
             default: return capitalize(kw) + (def ? " Definition" : " Usage");
         }
+    }
+
+    /**
+     * Name eines unbenannten Elements: Schlüsselwort (Leerzeichen -> "_", Definition mit "_def") + "_" + laufende Nummer
+     * innerhalb desselben Besitzers, z. B. part_1, use_case_2, connection_def_1.
+     */
+    static String unnamedName(String keyword, boolean def, String ownerQualifiedName, Map<String, Integer> counts) {
+        String key = keyword.trim().replaceAll("\\s+", "_") + (def ? "_def" : "");
+        int n = counts.merge(ownerQualifiedName + "|" + key, 1, Integer::sum);
+        return key + "_" + n;
     }
 
     private static void addNames(Set<String> names, String q) {

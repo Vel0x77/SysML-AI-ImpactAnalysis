@@ -50,6 +50,16 @@ public class SysmlAiQaPlugin extends Plugin {
     public static final String MENTION_FOCUS_PREF = "sysmlaiqa_mention_focus";
     public static final String RELATION_DEPTH_PREF = "sysmlaiqa_relation_depth";
     public static final String SIBLING_DEPTH_PREF = "sysmlaiqa_sibling_depth";
+    // Impact-Analyse und Anbieter (ab 3.6)
+    public static final String PROVIDER_PREF = "sysmlaiqa_provider";
+    public static final String TASK_PREF = "sysmlaiqa_task";
+    public static final String OLLAMA_MODEL_PREF = "sysmlaiqa_ollama_model";
+    public static final String OLLAMA_URL_PREF = "sysmlaiqa_ollama_url";
+    public static final String OLLAMA_CTX_PREF = "sysmlaiqa_ollama_num_ctx";
+    public static final String TIMEOUT_PREF = "sysmlaiqa_timeout_s";
+    public static final String LOG_DIR_PREF = "sysmlaiqa_log_dir";
+    public static final String IMPACT_PROMPT_PREF = "sysmlaiqa_impact_prompt";
+    public static final String CHANGE_TYPE_PREF = "sysmlaiqa_change_type";
     public static final String SETTINGS_VERSION_PREF = "sysmlaiqa_settings_version";
     public static final String LEGACY_IMPORTED_PREF = "sysmlaiqa_legacy_settings_imported";
 
@@ -78,7 +88,8 @@ public class SysmlAiQaPlugin extends Plugin {
         }
 
         // Direkt im Anschluss den API-Key abfragen (nur, wenn der Datenschutz akzeptiert wurde und noch kein Key existiert)
-        if ("ACCEPTED".equals(prefs.get(PRIVACY_KEY, "UNKNOWN")) && prefs.get(API_KEY_PREF, "").isEmpty()) {
+        if ("ACCEPTED".equals(prefs.get(PRIVACY_KEY, "UNKNOWN")) && prefs.get(API_KEY_PREF, "").isEmpty()
+                && !"ollama".equals(prefs.get(PROVIDER_PREF, "gemini"))) {
             askApiKey(prefs);
         }
 
@@ -211,7 +222,8 @@ public class SysmlAiQaPlugin extends Plugin {
     // Eingabefenster für den API-Key
     public static void askApiKey(Preferences prefs) {
         String newKey = JOptionPane.showInputDialog(null,
-                "Please enter your Gemini API Key:\n(This will be saved locally on your device)",
+                "Please enter your Gemini API Key:\n(This will be saved locally on your device.\n"
+                        + "Using a local LLM via Ollama instead? Click Cancel and choose the provider in the plugin window.)",
                 DISPLAY_NAME + " – API key",
                 JOptionPane.QUESTION_MESSAGE);
 

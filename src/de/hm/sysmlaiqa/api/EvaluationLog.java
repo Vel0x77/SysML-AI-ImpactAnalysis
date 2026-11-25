@@ -12,7 +12,8 @@ import java.util.List;
 /**
  * Protokolliert jede Frage/Antwort mit dem kompletten Versuchsaufbau.
  *
- * Ordner: Dokumente/SysML-AI-QA/
+ * Ordner: Dokumente/SysML-AI-QA/ (änderbar unter "Settings…", SYS-REQ_US_13_02)
+ *   json/<run_uid>.json      – ein vollständiges Protokoll pro Anfrage, maschinenlesbar (SYS-REQ_US_13_01/02)
  *   answers_log.csv          – alle Antworten (Chat und Testläufe)
  *   answers_log.xlsx         – dieselben Daten formatiert für Excel (wird nach jeder Antwort neu erzeugt)
  *   runs/run_<id>.csv/.xlsx  – eine Datei pro Testlauf (gleiche Spalten, zum Bewerten)
@@ -37,14 +38,67 @@ public final class EvaluationLog {
             "export_elements", "export_relations", "export_tokens_est", "export_tokens_exact",
             "previous_turns", "user_message", "model_transfer", "prompt_tokens", "cached_tokens",
             "answer_tokens", "thoughts_tokens", "tool_tokens", "total_tokens", "duration_s", "rate_limit_wait_s",
-            "ids_cited", "ids_found", "ids_unknown", "unknown_ids", "answer_sha", "plugin_version"
+            "ids_cited", "ids_found", "ids_unknown", "unknown_ids", "answer_sha", "plugin_version",
+            "run_uid", "run_status", "provider", "task", "change_element", "change_type", "change_new_value",
+            "json_status", "affected_count", "affected_ids", "json_log"
     };
     static final String HEADER = String.join(";", COLUMNS);
 
     private EvaluationLog() { }
 
-    public static File getBaseDir() {
+    /** Standardordner; dort liegen auch die im Fenster bearbeiteten System-Prompts (unabhängig vom Log-Ordner). */
+    public static File getDefaultBaseDir() {
         return new File(System.getProperty("user.home"), "Documents" + File.separator + "SysML-AI-QA");
+    }
+
+    /** Ordner für Protokolle, Testläufe und Archiv: eingestellt unter "Settings…" oder der Standardordner. */
+    public static File getBaseDir() {
+        String dir = "";
+        try {
+            dir = java.util.prefs.Preferences.userNodeForPackage(de.hm.sysmlaiqa.core.SysmlAiQaPlugin.class)
+                    .get(de.hm.sysmlaiqa.core.SysmlAiQaPlugin.LOG_DIR_PREF, "");
+        } catch (Throwable ignored) { }
+        return dir == null || dir.isBlank() ? getDefaultBaseDir() : new File(dir.trim());
+    }
+
+    public static File getJsonDir() {
+        return new File(getBaseDir(), "json");
+    }
+
+    /** Eindeutige Kennung einer Anfrage (Lauf-ID im JSON-Protokoll), z. B. 20261124-153012-123-a3f9. */
+    public static String newRunUid() {
+        return LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"))
+                + "-" + String.format("%04x", new java.security.SecureRandom().nextInt(0x10000));
+    }
+
+    /**
+     * SYS-REQ_US_13_03: API-Schlüssel dürfen in keiner Datei landen. Der Schlüssel wird nirgends bewusst
+     * protokolliert; das hier ist die Absicherung, falls er doch in einer Fehlermeldung auftauchen sollte.
+     */
+    public static String redact(String text) {
+        if (text == null) return null;
+        String key = "";
+        try {
+            key = java.util.prefs.Preferences.userNodeForPackage(de.hm.sysmlaiqa.core.SysmlAiQaPlugin.class)
+                    .get(de.hm.sysmlaiqa.core.SysmlAiQaPlugin.API_KEY_PREF, "");
+        } catch (Throwable ignored) { }
+        return key.length() >= 8 && text.contains(key) ? text.replace(key, "<API key removed>") : text;
+    }
+
+    /**
+     * Schreibt das vollständige JSON-Protokoll einer Anfrage (SYS-REQ_US_13_01, SYS-REQ_US_13_02).
+     * @return Warnung für die Anzeige oder null
+     */
+    public static synchronized String writeJson(EvaluationRecord r) {
+        File f = new File(getJsonDir(), r.runUid + ".json");
+        try {
+            f.getParentFile().mkdirs();
+            Files.writeString(f.toPath(), redact(JsonWriter.write(r.toJson())), StandardCharsets.UTF_8);
+            r.jsonLog = f.getName();
+            return null;
+        } catch (IOException | RuntimeException e) {
+            return "Could not write the JSON log " + f.getName() + ": " + e.getMessage();
+        }
     }
 
     public static File getLogFile() {
@@ -96,7 +150,7 @@ public final class EvaluationLog {
                 File e = new File(getBaseDir(), "archive" + File.separator + "exports" + File.separator + export.sha + export.extension());
                 if (!e.exists()) {
                     e.getParentFile().mkdirs();
-                    Files.writeString(e.toPath(), export.content, StandardCharsets.UTF_8);
+                    Files.writeString(e.toPath(), redact(export.content), StandardCharsets.UTF_8);
                 }
             }
         } catch (IOException ex) {
@@ -115,7 +169,7 @@ public final class EvaluationLog {
             List<String> values = r.values();
             for (int i = 0; i < values.size(); i++) {
                 if (i > 0) line.append(';');
-                line.append(csv(values.get(i)));
+                line.append(csv(redact(values.get(i))));
             }
             line.append("\r\n");
             Files.write(f.toPath(), line.toString().getBytes(StandardCharsets.UTF_8),

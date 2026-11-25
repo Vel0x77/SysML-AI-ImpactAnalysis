@@ -5,6 +5,21 @@ package de.hm.sysmlaiqa.api;
  * Werden pro Antwort ins Evaluations-Log geschrieben, damit Versuche reproduzierbar sind.
  */
 public class AskSettings {
+    public static final String PROVIDER_GEMINI = "gemini";
+    public static final String PROVIDER_OLLAMA = "ollama";
+    public static final String TASK_IMPACT = "impact";
+    public static final String TASK_QA = "qa";
+
+    /** LLM-Anbieter: {@link #PROVIDER_GEMINI} (Cloud) oder {@link #PROVIDER_OLLAMA} (lokal, SYS-REQ_US_06_02). */
+    public String provider = PROVIDER_GEMINI;
+    /** Aufgabe: Impact-Analyse (Änderungsszenario, JSON-Antwort) oder freie Frage (bisheriges Q&A). */
+    public String task = TASK_IMPACT;
+    /** Änderungsszenario (nur bei Impact-Analyse, sonst null). */
+    public ChangeScenario scenario;
+    /** Ollama: Kontextfenster (num_ctx) in Tokens – zugleich das Eingabelimit (SYS-REQ_US_15_02). */
+    public int numCtx = 32768;
+    /** Zeitlimit einer Anfrage in Sekunden (SYS-REQ_US_15_01). */
+    public int timeoutSec = 120;
     public String model = "gemini-3.8-flash";
     public double temperature = 0.0;
     public int maxOutputTokens = 8192;
@@ -31,6 +46,14 @@ public class AskSettings {
     /** Nicht im Log: so oft bei Überlastung (HTTP 503 "high demand") erneut versuchen; Testlauf geduldiger. */
     public int maxOverloadRetries = 3;
 
+    public boolean isOllama() {
+        return PROVIDER_OLLAMA.equals(provider);
+    }
+
+    public boolean isImpact() {
+        return TASK_IMPACT.equals(task);
+    }
+
     public AskSettings copy() {
         AskSettings c = new AskSettings();
         c.model = model;
@@ -53,6 +76,11 @@ public class AskSettings {
         c.pauseSec = pauseSec;
         c.modelTokens = modelTokens;
         c.maxOverloadRetries = maxOverloadRetries;
+        c.provider = provider;
+        c.task = task;
+        c.scenario = scenario;
+        c.numCtx = numCtx;
+        c.timeoutSec = timeoutSec;
         return c;
     }
 }

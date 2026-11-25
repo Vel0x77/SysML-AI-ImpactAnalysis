@@ -244,6 +244,10 @@ try {
     # System-Prompt für SysML v2 (immer aktuell; eigene Änderungen macht man im Plugin-Fenster unter "System prompt…")
     Copy-Item (Join-Path $SourceDir 'prompts/System_Prompt_v2.md') (Join-Path $promptsDir 'System_Prompt_v2.md') -Force
     Copy-Item (Join-Path $SourceDir 'prompts/System_Prompt_v2_native.md') (Join-Path $promptsDir 'System_Prompt_v2_native.md') -Force
+    foreach ($f in 'System_Prompt_Impact.md', 'System_Prompt_Impact_v2_native.md') {
+        $src = Join-Path $SourceDir ('prompts/' + $f)
+        if (Test-Path $src) { Copy-Item $src (Join-Path $promptsDir $f) -Force }
+    }
 } catch {
     $msg = $_.Exception.Message
     if ($msg -match 'verweigert|denied|UnauthorizedAccess') {
