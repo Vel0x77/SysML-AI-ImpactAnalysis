@@ -1,64 +1,61 @@
 # SysML AI Q&A – Installation
 
-SysML AI Q&A ist ein Plugin für **CATIA Magic / Magic Systems of Systems Architect 2026x**. Es stellt einer KI (Google Gemini) Fragen zum geöffneten SysML-Modell und protokolliert jede Antwort für die Auswertung. Entwickelt im Projekt „How well does AI understand the SysML model?“ (Systems Engineering Project, HM München, WS 2026/27).
+SysML AI Q&A ist ein Plugin für **CATIA Magic / Magic Systems of Systems Architect 2026x**. Es stellt einer KI (Google Gemini, ein kostenloses Modell über OpenRouter oder ein lokales Modell über Ollama) Fragen zum geöffneten SysML-Modell, führt Impact-Analysen durch und protokolliert jede Antwort für die Auswertung. Entwickelt im Projekt „How well does AI understand the SysML model?“ (Systems Engineering Project, HM München, WS 2026/27), weiterentwickelt für die KI-gestützte Impact-Analyse.
 
 Es gibt zwei Wege:
 
 | Weg | Für wen | Braucht |
 | --- | --- | --- |
-| **A – Fertiges Paket** | Nutzer, Betreuer, neue Teammitglieder | nur CATIA und Adminrechte |
-| **B – Selbst bauen** | Entwickler, die den Code ändern | zusätzlich ein Java JDK 17+ |
+| **A – Aus dem Quellcode installieren** (Standard) | alle Nutzer, Betreuer, Teammitglieder | CATIA, Adminrechte, Java JDK 17+ |
+| **B – Weitergegebenes Paket installieren** | wer kein JDK installieren kann | CATIA, Adminrechte und eine ZIP, die ein Teammitglied gebaut hat |
+
+Ein fertiges Paket unter *Releases* auf GitHub gibt es für dieses Repository **nicht**: GitHub kann das Plugin ohne CATIA nicht bauen, und die dafür nötigen CATIA-Signaturen werden bewusst nicht veröffentlicht. Deshalb baut das Skript `build.bat` das Plugin auf dem eigenen PC – das dauert etwa eine Minute.
 
 ---
 
-## Weg A – Fertiges Paket installieren
+## Weg A – Aus dem Quellcode installieren
 
 **Voraussetzungen**
 
 - Windows-PC mit installiertem CATIA Magic / Magic Systems of Systems Architect 2026x
 - Administratorrechte (das Plugin wird in den Programmordner von CATIA kopiert)
-- Internetverbindung und ein Google-Konto (für den API-Key, siehe [Erster Start](#erster-start))
+- Internetverbindung und ein API-Key für Google Gemini oder OpenRouter (siehe [Erster Start](#erster-start))
 
-Dauer: etwa 5 Minuten.
+Dauer: etwa 10 Minuten beim ersten Mal (davon das meiste für das JDK).
 
-### Schritt 1 – Paket herunterladen
+### Schritt 1 – Java JDK installieren (einmalig)
 
-Im GitHub-Repository rechts unter **Releases** auf die neueste Version klicken (mit dem grünen Schild *Latest*).
+1. *Eclipse Temurin JDK 21* (Windows, `.msi`) von <https://adoptium.net> herunterladen.
+2. Bei der Installation den Punkt **Set JAVA_HOME variable** auf „Will be installed“ stellen.
+3. Prüfen: Eingabeaufforderung öffnen und `javac -version` eingeben. Es muss **17 oder höher** erscheinen. Steht dort `1.8`, ist noch ein altes Java aktiv. Das Build-Skript sucht zwar selbst nach einem passenden JDK, mit JAVA_HOME klappt es aber sicherer.
 
-![Releases rechts auf der Startseite des Repositorys](docs/images/install-01-github-release.png)
+### Schritt 2 – Quellcode herunterladen
 
-Auf der Release-Seite unten bei **Assets** die Datei **`SysML-AI-QA_v….zip`** anklicken. Sie landet im Ordner *Downloads*.
+Auf der Startseite des Repositorys <https://github.com/Vel0x77/SysML-AI-ImpactAnalysis> auf den grünen Button **Code → Download ZIP** klicken. Wer Git benutzt, kann stattdessen klonen:
 
-![Assets mit der ZIP-Datei](docs/images/install-01b-assets.png)
+```
+git clone https://github.com/Vel0x77/SysML-AI-ImpactAnalysis.git
+```
 
-> **Nicht** *Source code (zip)* oder *Source code (tar.gz)* nehmen. Diese beiden Dateien hängt GitHub automatisch an. Darin ist nur der Quellcode ohne fertiges Plugin, und `install.bat` meldet dann *„fehlen Dateien“*.
-
-### Schritt 2 – ZIP entpacken
-
-Im Explorer **Rechtsklick auf die ZIP-Datei → Alle extrahieren… → Extrahieren**.
+Die ZIP im Explorer mit **Rechtsklick → Alle extrahieren… → Extrahieren** entpacken. Es entsteht ein Ordner `SysML-AI-ImpactAnalysis-main` mit `build.bat`, `update.bat`, `install.bat`, dem Ordner `src` und dieser Anleitung. Windows blendet die Endungen `.bat` und `.ps1` oft aus; gestartet wird immer die **Windows-Batchdatei**, nicht das PowerShell-Skript mit gleichem Namen.
 
 ![Rechtsklick auf die ZIP und „Alle extrahieren“](docs/images/install-02-extract.png)
 
-Es öffnet sich ein Ordner `SysML-AI-QA_v…`. Darin liegen unter anderem `install` (*Windows-Batchdatei*) und `install` (*Windows PowerShell-Skript*). Windows blendet die Endungen `.bat` und `.ps1` oft aus. Gestartet wird die **Windows-Batchdatei**.
+> Die `.bat` **nicht** direkt in der ZIP doppelklicken (Windows zeigt ZIP-Dateien wie Ordner an). Dann fehlen die anderen Dateien.
 
-![Entpackter Ordner mit install.bat](docs/images/install-03-folder.png)
-
-| Datei / Ordner | Inhalt |
+| Datei | Was sie tut |
 | --- | --- |
-| `install.bat` | startet die Installation |
-| `install.ps1` | das eigentliche Installationsskript (wird von `install.bat` aufgerufen) |
-| `plugin\` | das Plugin selbst: JAR, `plugin.xml`, Export-Vorlagen, System-Prompt |
-| `INSTALL.md`, `HANDBUCH.md`, `docs\` | diese Anleitung und das Benutzerhandbuch mit Bildern |
-
-> `install.bat` **nicht** direkt in der ZIP doppelklicken (Windows zeigt ZIP-Dateien wie Ordner an). Dann fehlen die anderen Dateien und das Skript meldet *„install.ps1 wurde nicht gefunden“*.
+| `build.bat` | baut das Plugin aus diesem Ordner und installiert es in CATIA |
+| `update.bat` | lädt zuerst den neuesten Stand von `main` von GitHub, baut ihn und installiert ihn (für spätere Updates, siehe [Update](#plugin-aktualisieren-update)) |
+| `install.bat` | installiert nur eine fertig gebaute ZIP (Weg B) |
 
 ### Schritt 3 – CATIA schließen
 
 CATIA komplett beenden, auch weitere geöffnete CATIA-Fenster. Solange CATIA läuft, ist die Plugin-Datei gesperrt.
 
-### Schritt 4 – `install.bat` starten
+### Schritt 4 – `build.bat` starten
 
-Im entpackten Ordner **`install.bat` doppelklicken**.
+Im entpackten Ordner **`build.bat` doppelklicken**.
 
 **4a – Windows-Warnung.** Weil die Datei aus dem Internet kommt, warnt Windows meist: *„Der Herausgeber konnte nicht verifiziert werden. Möchten Sie diese Software ausführen?“* → **Ausführen** klicken. (Bei der Variante *„Der Computer wurde durch Windows geschützt“*: **Weitere Informationen** → **Trotzdem ausführen**.)
 
@@ -68,13 +65,18 @@ Im entpackten Ordner **`install.bat` doppelklicken**.
 
 ![Abfrage der Administratorrechte](docs/images/install-05-uac.png)
 
-### Schritt 5 – Installation abwarten
+### Schritt 5 – Bauen und Installation abwarten
 
-Ein schwarzes Fenster öffnet sich und arbeitet vier Schritte ab:
+Ein schwarzes Fenster öffnet sich und arbeitet diese Schritte ab:
 
 | Schritt im Fenster | Was passiert |
 | --- | --- |
-| `1/4 CATIA-Installation suchen` | findet CATIA automatisch (meist `C:\Program Files\Magic Systems of Systems Architect`) |
+| `1/6 CATIA-Installation suchen` | findet CATIA automatisch (meist `C:\Program Files\Magic Systems of Systems Architect`) |
+| `2/6 Java JDK suchen` | findet das JDK aus Schritt 1 |
+| `3/6 Code kompilieren`, `4/6 JAR erstellen` | baut das Plugin gegen die CATIA-Bibliotheken |
+| `5/6 Installationspaket erstellen` | legt zusätzlich `dist\SysML-AI-QA_v….zip` für Weg B an |
+| `6/6 In CATIA installieren` | ruft `install.ps1` auf, das wiederum vier Schritte zeigt: |
+| `1/4 CATIA-Installation suchen` | wie oben |
 | `2/4 Plugin-Ordner bestimmen` | *Neuinstallation* oder *Vorhandene Installation gefunden – sie wird aktualisiert* |
 | `3/4 Ältere Version … entfernen` | nur bei einer sehr alten Version mit anderer Plugin-ID: Sie wird nach `Dokumente\SysML-AI-QA\backup\` verschoben. Sonst steht dort *Keine gefunden* |
 | `4/4 Dateien kopieren` | kopiert das Plugin; eine vorhandene JAR wird als `.bak` gesichert |
@@ -85,13 +87,43 @@ Am Ende steht in Grün **„Fertig! SysML AI Q&A … ist installiert.“** Eine 
 
 Steht dort stattdessen `FEHLER: …` in Rot, hilft die Tabelle [Wenn etwas nicht klappt](#wenn-etwas-nicht-klappt).
 
+**Optionen**, falls die automatische Suche nicht klappt (in einer Eingabeaufforderung im Ordner ausführen):
+
+```
+build.bat -CatiaDir "C:\Program Files\Magic Systems of Systems Architect"
+build.bat -PluginDir "C:\Program Files\Magic Systems of Systems Architect\plugins\de.hm.sysmlaiqa.plugin"
+build.bat -JdkDir "C:\Program Files\Eclipse Adoptium\jdk-21…"
+build.bat -NoInstall        (nur bauen und Paket für Weg B erstellen, nichts installieren)
+```
+
+Dieselben Optionen funktionieren auch mit `update.bat`. Mit `install.bat` gehen `-CatiaDir` und `-PluginDir`.
+
+**Linux:** Statt `build.bat` baut und installiert `./deploy.sh`. Den CATIA-Ordner einmalig in eine Datei `deploy.env` neben dem Skript eintragen (`CATIA_HOME="/pfad/zu/CATIA"`, siehe Kommentar am Anfang von `deploy.sh`).
+
+---
+
+## Weg B – Weitergegebenes Paket installieren (ohne Java)
+
+Für alle, die kein JDK installieren können oder dürfen. Ein Teammitglied mit JDK baut das Paket mit `build.bat -NoInstall` (oder einfach `build.bat`); es liegt danach unter `dist\SysML-AI-QA_v<Version>.zip` und wird z. B. per Teams, Moodle oder USB-Stick weitergegeben.
+
+![Die fertige ZIP im Ordner dist](docs/images/team-01-dist-folder.png)
+
+1. Die ZIP **entpacken** (Rechtsklick → **Alle extrahieren**). Es entsteht ein Ordner `SysML-AI-QA_v…` mit `install.bat`, `install.ps1`, dem Ordner `plugin\` (JAR, `plugin.xml`, Export-Vorlagen, System-Prompts) sowie `INSTALL.md`, `HANDBUCH.md` und `docs\`.
+
+   ![Entpackter Ordner mit install.bat](docs/images/install-03-folder.png)
+
+2. **CATIA schließen** und im entpackten Ordner **`install.bat` doppelklicken**. Windows-Warnung und Administratorrechte wie in [Schritt 4](#schritt-4--buildbat-starten) bestätigen.
+3. Das Fenster zeigt die vier Schritte `1/4` … `4/4` aus der Tabelle in [Schritt 5](#schritt-5--bauen-und-installation-abwarten) und endet mit **„Fertig! … ist installiert.“**
+
+> Wer das Paket weitergibt, sollte dazusagen, welcher Stand es ist (Versionsnummer im Dateinamen, ggf. Datum). Ein Update ist bei Weg B immer: neue ZIP + `install.bat`.
+
 ---
 
 ## Erster Start
 
 ### Schritt 6 – API-Key besorgen (einmalig)
 
-Das Plugin braucht einen persönlichen Schlüssel für die Gemini-API von Google. Er ist im Free Tier kostenlos.
+Das Plugin braucht einen persönlichen Schlüssel für die Gemini-API von Google. Er ist im Free Tier kostenlos. Wer nur OpenRouter nutzen will (z. B. NVIDIA Nemotron 3 Ultra, free), überspringt diesen Schritt und folgt [Optional – OpenRouter](#optional--openrouter-z-b-nvidia-nemotron-3-ultra-free).
 
 1. <https://aistudio.google.com/apikey> öffnen und mit dem Google-Konto anmelden.
 2. Oben rechts **API-Schlüssel erstellen** klicken (englische Oberfläche: *Create API key*). Unter *Abrechnungsstufe* sollte **Kostenlose Stufe** stehen.
@@ -103,7 +135,7 @@ Das Plugin braucht einen persönlichen Schlüssel für die Gemini-API von Google
 
 Beim **ersten Start von CATIA nach der Installation** erscheinen nacheinander zwei Fenster:
 
-**Datenschutzhinweis:** Mit **Yes** zustimmen. Das Plugin schickt das Modell an Google. Deshalb nur Modelle ohne vertrauliche Inhalte verwenden.
+**Datenschutzhinweis:** Mit **Yes** zustimmen. Das Plugin schickt das Modell an den gewählten KI-Anbieter (Google, bei OpenRouter an den Anbieter des Modells). Deshalb nur Modelle ohne vertrauliche Inhalte verwenden.
 
 ![Datenschutzhinweis](docs/images/first-start-privacy.png)
 
@@ -111,7 +143,7 @@ Beim **ersten Start von CATIA nach der Installation** erscheinen nacheinander zw
 
 ![Abfrage des API-Keys](docs/images/first-start-api-key.png)
 
-Wer hier *No* oder *Abbrechen* klickt, wird beim ersten Öffnen des Plugins noch einmal gefragt. Den Key kann man später jederzeit über **Ask AI → SysML AI Q&A – API key…** oder den Button **API key…** im Plugin-Fenster ändern.
+Wer hier *No* oder *Abbrechen* klickt (z. B. weil nur OpenRouter genutzt wird), wird beim ersten Öffnen des Plugins noch einmal gefragt, solange als Provider Google Gemini eingestellt ist. Alle Keys lassen sich später jederzeit unter **Ask AI → Settings…** oder mit dem Button **Settings…** im Plugin-Fenster eintragen oder ändern.
 
 > Wurde vorher schon eine ältere Version benutzt, entfallen beide Fragen: Zustimmung und Key werden übernommen.
 
@@ -181,77 +213,21 @@ Wichtig: Das **Context window** (Standard 32 768 Tokens) muss größer sein als 
 
 ---
 
-## Weg B – Selbst bauen (Entwickler)
+## Neue Version verteilen (Team)
 
-**Einmalig: Java JDK installieren**
-
-1. *Eclipse Temurin JDK 21* (Windows, `.msi`) von <https://adoptium.net> herunterladen.
-2. Bei der Installation den Punkt **Set JAVA_HOME variable** auf „Will be installed“ stellen.
-3. Prüfen: Eingabeaufforderung öffnen und `javac -version` eingeben. Es muss **17 oder höher** erscheinen. Steht dort `1.8`, ist noch ein altes Java aktiv. Das Build-Skript sucht zwar selbst nach einem passenden JDK, mit JAVA_HOME klappt es aber sicherer.
-
-**Bauen und installieren**
-
-| Skript | Was es tut |
-| --- | --- |
-| `update.bat` | lädt den neuesten Stand des Branches `main` dieses Repositorys (`Vel0x77/SysML-AI-ImpactAnalysis`) von GitHub, baut ihn und installiert ihn. Legt außerdem das Paket für Weg A unter `dist\` ab. Ein Git-Clone ist dafür nicht nötig. |
-| `build.bat` | baut den Code aus dem eigenen Ordner (für lokale Änderungen), legt das Paket unter `dist\` ab und installiert es |
-| `install.bat` | installiert nur, ohne zu bauen (das ist der Weg A) |
-
-Alle drei fragen selbst nach Administratorrechten. CATIA vorher schließen.
-
-**Optionen**, falls die automatische Suche nicht klappt:
-
-```
-build.bat -CatiaDir "C:\Program Files\Magic Systems of Systems Architect"
-build.bat -PluginDir "C:\Program Files\Magic Systems of Systems Architect\plugins\de.hm.sysmlaiqa.plugin"
-build.bat -JdkDir "C:\Program Files\Eclipse Adoptium\jdk-21…"
-build.bat -NoInstall        (nur bauen und Paket erstellen)
-```
-
-Dieselben Optionen funktionieren auch mit `update.bat`. Mit `install.bat` gehen `-CatiaDir` und `-PluginDir`.
-
----
-
-## Neue Version an andere verteilen (Team)
-
-Das macht GitHub automatisch: Bei jedem Push auf `main` oder `feature/free-prompt-full-model` baut GitHub das Plugin und veröffentlicht das Paket als neuestes Release (*Latest*). Neue Teammitglieder laden also immer den aktuellen Stand, ohne dass jemand bei sich etwas ausführen muss. Den Fortschritt sieht man im Repository unter **Actions** (grüner Haken = Release ist aktuell, dauert etwa 2 Minuten).
-
-- **Neue Version:** `PLUGIN_VERSION` in `src/de/hm/sysmlaiqa/api/EvaluationRecord.java` erhöhen und in `AENDERUNGEN.md` einen Abschnitt `## v<Version> – …` ergänzen. Er wird der Text des Releases. Nach dem Push entsteht ein neues Release `v<Version>`.
-- **Gleiche Version:** Das vorhandene Release bekommt die neu gebaute ZIP, der Tag wird auf den neuen Stand gesetzt.
-
-### Wie GitHub ohne CATIA baut
-
-GitHub hat kein CATIA. Im Ordner `ci/catia-stubs` liegen deshalb die Signaturen der CATIA-Klassen, die das Plugin verwendet (nur Namen von Klassen, Methoden und Konstanten, kein Programmcode von CATIA). Dagegen wird kompiliert; in CATIA läuft das Plugin dann mit den echten Klassen.
-
-Die Signaturen muss man nur neu erzeugen, wenn der Code **CATIA-Klassen oder -Methoden verwendet, die bisher nicht vorkamen**. Dann schlägt der Build unter **Actions** rot fehl, GitHub schickt eine E-Mail, und das bisherige Release bleibt unverändert. So geht es:
-
-1. Auf einem PC mit CATIA und Java JDK 17+ im Repository-Ordner `tools\update-catia-stubs.bat` doppelklicken (keine Adminrechte nötig, CATIA darf offen sein).
-2. Das Skript kompiliert das Plugin gegen das echte CATIA und gegen die neuen Signaturen und vergleicht beide Ergebnisse. Am Ende steht *„Alle … Klassen des Plugins sind byte-gleich“*.
-3. Den Ordner `ci/catia-stubs` committen und pushen (das Skript bietet das an, wenn Git installiert ist). Danach baut GitHub das Release.
-
-Änderungen an Oberfläche, Prompts, Logik, Export-Vorlagen oder Dokumentation brauchen das nicht.
-
-### Von Hand (falls nötig)
-
-`update.bat` oder `build.bat` legen das Paket unter `dist\SysML-AI-QA_v<Version>.zip` ab.
-
-![Die fertige ZIP im Ordner dist](docs/images/team-01-dist-folder.png)
-
-Auf GitHub: **Releases → Draft a new release** (bei einem vorhandenen Release: Release öffnen → **Stift-Symbol**), Tag `v<Version>`, ZIP in *Attach binaries by dropping them here* ziehen → **Publish release**.
-
-![ZIP an das Release anhängen](docs/images/team-02-release-attach.png)
-
-Die ZIP gehört **nicht** in den Code (sie steht in `.gitignore`). Sie wird nur als Release-Datei hochgeladen.
+- **Code ändern und auf `main` pushen.** Wer Weg A nutzt, holt sich den neuen Stand mit `update.bat` (siehe unten) – sonst muss niemand etwas tun.
+- **Versionsnummer:** Bei einer neuen Version `PLUGIN_VERSION` in `src/de/hm/sysmlaiqa/api/EvaluationRecord.java` und `version` in `plugin.xml` erhöhen und in `AENDERUNGEN.md` einen Abschnitt `## v<Version> – …` ergänzen. Die Nummer steht nach dem Start im Notification Window, so sieht jeder, welcher Stand läuft.
+- **Für Weg B:** `build.bat -NoInstall` ausführen und `dist\SysML-AI-QA_v<Version>.zip` weitergeben. Die ZIP gehört **nicht** in den Code (sie steht in `.gitignore`). Wer sie trotzdem auf GitHub anbieten will, kann sie von Hand an ein Release hängen: **Releases → Draft a new release**, Tag `v<Version>`, ZIP in *Attach binaries by dropping them here* ziehen → **Publish release**.
 
 ---
 
 ## Plugin aktualisieren (Update)
 
-Eine neue Version installiert man über die bestehende alte. API-Key, Einstellungen und alle Ergebnisse unter `Dokumente\SysML-AI-QA\` bleiben erhalten.
+Eine neue Version installiert man über die bestehende alte. API-Keys, Einstellungen und alle Ergebnisse unter `Dokumente\SysML-AI-QA\` bleiben erhalten.
 
 ### Variante 1 – mit `update.bat` (empfohlen, holt automatisch den neuesten Stand)
 
-**Wo liegt `update.bat`?** In dem Ordner, in den du das Projekt (den Quellcode von GitHub) heruntergeladen und entpackt hast, also dort, wo auch `build.bat` und `install.bat` liegen. Wenn du ihn nicht mehr findest: im Explorer oben rechts nach `update.bat` suchen.
+**Wo liegt `update.bat`?** In dem Ordner aus [Schritt 2](#schritt-2--quellcode-herunterladen), also dort, wo auch `build.bat` und `install.bat` liegen. Wenn du ihn nicht mehr findest: im Explorer oben rechts nach `update.bat` suchen.
 
 Es gibt zwei Dateien mit dem Namen *update*. Starte die mit dem Typ **Windows-Batchdatei** (Zahnrad-Symbol), nicht die PowerShell-Datei:
 
@@ -259,21 +235,24 @@ Es gibt zwei Dateien mit dem Namen *update*. Starte die mit dem Typ **Windows-Ba
 
 1. **CATIA komplett schließen.**
 2. **`update.bat` doppelklicken** (Typ *Windows-Batchdatei*).
-3. Die Frage nach Administratorrechten mit **Ja** beantworten (wie in [Schritt 4b](#schritt-4--installbat-starten)).
-4. Abwarten: Das schwarze Fenster lädt den neuesten Stand von GitHub, baut das Plugin und installiert es (etwa 1–2 Minuten). Am Ende steht in Grün **„Fertig! … ist installiert.“**
+3. Die Frage nach Administratorrechten mit **Ja** beantworten (wie in [Schritt 4b](#schritt-4--buildbat-starten)).
+4. Abwarten: Das schwarze Fenster zeigt zuerst *Neuesten Stand von GitHub laden (Vel0x77/SysML-AI-ImpactAnalysis, Branch main)*, baut das Plugin und installiert es (etwa 1–2 Minuten). Am Ende steht in Grün **„Fertig! … ist installiert.“**
 5. **CATIA starten** und im **Window → Notification Window** prüfen, dass die neue Version geladen wurde: *„Plugin loaded (version …)“*.
 
 Hinweise:
 
-- `update.bat` braucht ein **Java JDK 17+** (siehe [Weg B](#weg-b--selbst-bauen-entwickler)), weil es das Plugin selbst baut. Ohne JDK die Variante 2 nehmen.
-- Es ist egal, wie alt der Ordner mit `update.bat` ist: Der Code wird immer frisch von GitHub geladen, und die Skripte im Ordner werden dabei gleich mit aktualisiert.
-- Ältere Kopien von `update.bat` aus dem Original-Repository (`yeser-ch/SysML-AI`) laden dessen Stand – ohne Impact-Analyse und OpenRouter. Dann einmal `update.bat` und `update.ps1` aus diesem Repository holen (oder den Ordner neu herunterladen); danach aktualisiert sich das Skript selbst.
+- Es ist egal, wie alt der Ordner mit `update.bat` ist: Der Code wird immer frisch von GitHub geladen, und die Skripte im Ordner werden dabei gleich mit aktualisiert. Eigene, nicht gepushte Änderungen im Ordner werden dabei **nicht** gebaut – dafür `build.bat` nehmen.
+- Steht in der ersten Zeile `yeser-ch/SysML-AI`, ist es eine ältere Kopie aus dem Original-Repository; sie lädt dessen Stand ohne Impact-Analyse und OpenRouter. Dann den Ordner einmal neu herunterladen ([Schritt 2](#schritt-2--quellcode-herunterladen)); danach aktualisiert sich das Skript selbst.
 - Meldet das Fenster *Eigene System-Prompts gefunden*, nutzt das Plugin weiter deine im Fenster bearbeitete Fassung. Für die neue Standardfassung im Plugin-Fenster beim System-Prompt **Reset to default** klicken.
 - Meldet das Fenster, dass `System_Prompt.md` *von euch geändert* wurde und erhalten bleibt, ist das in Ordnung. Die neue Fassung liegt daneben als `System_Prompt.md.new`.
 
-### Variante 2 – mit dem fertigen Paket (ohne Java)
+### Variante 2 – mit `build.bat` (eigener Ordner, z. B. nach `git pull`)
 
-Neue ZIP herunterladen (wie in [Schritt 1](#schritt-1--paket-herunterladen)), entpacken und `install.bat` starten. Das Paket enthält keine `update.bat`, ein Update ist hier also immer: neue ZIP + `install.bat`.
+Wer mit Git arbeitet: `git pull`, dann `build.bat`. Ohne Git: den Quellcode neu herunterladen ([Schritt 2](#schritt-2--quellcode-herunterladen)) und `build.bat` starten. Baut genau den Stand im Ordner, also auch eigene, noch nicht gepushte Änderungen.
+
+### Variante 3 – mit einem weitergegebenen Paket (ohne Java)
+
+Neue ZIP vom Team besorgen, entpacken und `install.bat` starten (siehe [Weg B](#weg-b--weitergegebenes-paket-installieren-ohne-java)).
 
 ---
 
@@ -290,7 +269,7 @@ Der Plugin-Ordner liegt normalerweise unter `C:\Program Files\Magic Systems of S
 
 | Meldung / Beobachtung | Ursache | Lösung |
 | --- | --- | --- |
-| `install.ps1 wurde nicht gefunden` oder `fehlen Dateien` | ZIP nicht (vollständig) entpackt | Rechtsklick auf die ZIP → **Alle extrahieren**, dann im entpackten Ordner starten |
+| `install.ps1 wurde nicht gefunden`, `fehlen Dateien` oder `build.ps1 muss im Hauptordner … liegen` | ZIP nicht (vollständig) entpackt | Rechtsklick auf die ZIP → **Alle extrahieren**, dann im entpackten Ordner starten |
 | `CATIA wurde nicht automatisch gefunden` | CATIA liegt an einem ungewöhnlichen Ort | Startmenü → Rechtsklick auf CATIA → **Dateispeicherort öffnen** → nochmal Rechtsklick auf die Verknüpfung → **Dateispeicherort öffnen** → eine Ebene hoch. Diesen Ordner (mit `bin`, `lib`, `plugins`) ins Fenster einfügen |
 | `Keine Schreibrechte` / `Zugriff verweigert` | ohne Adminrechte gestartet oder CATIA läuft noch | CATIA schließen; Rechtsklick auf die `.bat` → **Als Administrator ausführen** |
 | `CATIA läuft noch` | ein CATIA-Fenster ist noch offen | alle CATIA-Fenster schließen, ggf. im Task-Manager beenden, dann Enter |
@@ -301,7 +280,9 @@ Der Plugin-Ordner liegt normalerweise unter `C:\Program Files\Magic Systems of S
 | Frage oder Testlauf „hängt“ minutenlang | das Plugin wartet auf ein Google-Limit oder Google ist überlastet | den Live-Status rechts neben *Your question:* ansehen; mit **Stop** abbrechen. Meist hilft ein kleinerer *Context* oder `gemini-3.8-flash` |
 | `HTTP 503` / `HTTP 500` („high demand“) | Google-Server überlastet | wird automatisch wiederholt (Chat bis zu 3-mal, Testlauf bis etwa 3 Minuten); sonst später erneut versuchen oder ein anderes Modell wählen |
 | `HTTP 404` „… is not found“ oder *„Google does not know this model name“* | Modellname falsch geschrieben (z. B. `gemini-3.5` statt `gemini-3.5-flash-lite`) | Namen korrigieren; **Refresh** zeigt die Modelle des eigenen API-Keys |
-| `HTTP 400` / `HTTP 403` mit „API key“ | API-Key falsch oder gelöscht | über **API key…** einen neuen Key eintragen |
-| (Weg B) `Kein Java JDK` oder `javac 1.8` | kein oder zu altes JDK | Temurin JDK 21 installieren (siehe oben) |
+| `HTTP 400` / `HTTP 403` mit „API key“ (Gemini) oder `HTTP 401` (OpenRouter) | API-Key falsch oder gelöscht | unter **Settings…** einen neuen Key eintragen; bei OpenRouter prüft **Test** den Key |
+| OpenRouter: *Daily limit of free requests* | Tageslimit der kostenlosen Modelle (etwa 50 Anfragen ohne Credits) | bis morgen warten oder bei OpenRouter mindestens 10 Credits kaufen |
+| OpenRouter: *data policy* (HTTP 404) | kostenlose Endpunkte in den Datenschutz-Einstellungen gesperrt | openrouter.ai → Settings → Privacy, kostenlose Endpunkte zulassen |
+| `Kein Java JDK` oder `javac 1.8` (bei `build.bat` / `update.bat`) | kein oder zu altes JDK | Temurin JDK 21 installieren ([Schritt 1](#schritt-1--java-jdk-installieren-einmalig)) |
 
 Hilft das nicht: den Text aus dem schwarzen Fenster bzw. aus **Window → Notification Window** kopieren und an das Team schicken.

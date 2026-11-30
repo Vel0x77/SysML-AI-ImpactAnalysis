@@ -12,7 +12,7 @@ Entwickelt im Projekt **„How well does AI understand the SysML model?“** –
 
 ## Loslegen
 
-- **Installieren:** [`INSTALL.md`](INSTALL.md) – Schritt für Schritt mit Bildern: fertiges Paket unter *Releases* herunterladen, entpacken, `install.bat` doppelklicken. Kein Java nötig.
+- **Installieren:** [`INSTALL.md`](INSTALL.md) – Schritt für Schritt mit Bildern: Java JDK 17+ installieren, Quellcode herunterladen (*Code → Download ZIP*), entpacken, `build.bat` doppelklicken. Updates danach mit `update.bat`. Ohne Java: eine vom Team gebaute ZIP mit `install.bat` installieren.
 - **Bedienen:** [`HANDBUCH.md`](HANDBUCH.md) – das Fenster, alle Einstellungen, Schnellfragen, Testläufe und Ergebnisse erklärt
 - **Testläufe und Auswertung:** [`evaluation/README.md`](evaluation/README.md)
 - **Änderungen im WS 2026/27:** [`AENDERUNGEN.md`](AENDERUNGEN.md)
@@ -73,7 +73,7 @@ Paket: `de.hm.sysmlaiqa`, Plugin-ID: `de.hm.sysmlaiqa.plugin`, JAR: `sysml-ai-qa
 
 ### Bauen und testen
 
-1. Einmalig ein **JDK 17 oder neuer** installieren (z. B. Eclipse Temurin 21, siehe [`INSTALL.md`](INSTALL.md), Weg B).
+1. Einmalig ein **JDK 17 oder neuer** installieren (z. B. Eclipse Temurin 21, siehe [`INSTALL.md`](INSTALL.md), Weg A, Schritt 1).
 2. CATIA schließen.
 3. **`build.bat`** im Repository-Ordner doppelklicken. Das baut den lokalen Code, legt das Installationspaket unter `dist\` ab und installiert es.
    Ohne lokalen Clone geht es auch mit **`update.bat`**: Es lädt den neuesten Stand von `main` dieses Repositorys von GitHub.
