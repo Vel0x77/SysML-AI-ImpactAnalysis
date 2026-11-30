@@ -2,10 +2,13 @@
   SysML AI Q&A – neuesten Stand von GitHub holen, bauen und in CATIA installieren.
   Einfach update.bat doppelklicken (fragt selbst nach Administratorrechten).
   Optionen werden an build.ps1 weitergegeben, z. B.: update.bat -CatiaDir "C:\Program Files\..."
+
+  Quelle ist dieser Fork (Impact-Analyse). Das Original-Repository yeser-ch/SysML-AI hat einen anderen
+  Stand (ohne Impact-Analyse und OpenRouter) – von dort nicht aktualisieren, sonst wird diese Version überschrieben.
 #>
 $ErrorActionPreference = 'Stop'
-$Repo   = 'yeser-ch/SysML-AI'
-$Branch = 'feature/free-prompt-full-model'
+$Repo   = 'Vel0x77/SysML-AI-ImpactAnalysis'
+$Branch = 'main'
 
 Write-Host ''
 Write-Host "== Neuesten Stand von GitHub laden ($Repo, Branch $Branch)" -ForegroundColor Cyan

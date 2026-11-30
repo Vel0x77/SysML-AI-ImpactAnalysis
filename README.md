@@ -76,7 +76,8 @@ Paket: `de.hm.sysmlaiqa`, Plugin-ID: `de.hm.sysmlaiqa.plugin`, JAR: `sysml-ai-qa
 1. Einmalig ein **JDK 17 oder neuer** installieren (z. B. Eclipse Temurin 21, siehe [`INSTALL.md`](INSTALL.md), Weg B).
 2. CATIA schließen.
 3. **`build.bat`** im Repository-Ordner doppelklicken. Das baut den lokalen Code, legt das Installationspaket unter `dist\` ab und installiert es.
-   Ohne lokalen Clone geht es auch mit **`update.bat`**: Es lädt den neuesten Stand des Branches von GitHub.
+   Ohne lokalen Clone geht es auch mit **`update.bat`**: Es lädt den neuesten Stand von `main` dieses Repositorys von GitHub.
+   Unter Linux übernimmt `./deploy.sh` das Bauen und Installieren (Pfad zu CATIA in `deploy.env`).
 4. CATIA starten und unter **Window → Notification Window** prüfen, ob `Plugin loaded (version …)` mit der erwarteten Version erscheint.
 
 Nach jeder Änderung an `.java`-Dateien muss neu gebaut werden. Den System-Prompt ändert man ohne neu zu bauen im Plugin unter **System prompt…**. Aber Achtung: Der System-Prompt ist eine Versuchsvariable. Jede verwendete Fassung wird archiviert und steht mit Prüfsumme im Log.

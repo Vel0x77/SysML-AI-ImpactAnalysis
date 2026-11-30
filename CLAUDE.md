@@ -48,7 +48,7 @@ Sanity check after every extraction: 63 requirements (29 `Requirement` + 34 `ext
 ## Working rules
 
 - After every Java change run `./deploy.sh` and fix compile errors yourself. The user restarts CATIA and tests.
-- Never run `update.bat` / `update.ps1`: they download code from a different upstream repo (`yeser-ch/SysML-AI`) and would overwrite this fork's changes.
+- Never run `update.bat` / `update.ps1`: they download `main` of this fork from GitHub, replace the installed plugin with the pushed state and overwrite the local copies of the install scripts (they used to point at the upstream repo `yeser-ch/SysML-AI`). Windows users deploy with `build.bat` (local code) or `update.bat` (latest pushed state); keep both in sync with `deploy.sh`.
 - CATIA API: the real libraries are in `$CATIA_HOME/lib` and `$CATIA_HOME/plugins` (path in `deploy.env`). Look up signatures with `javap` instead of guessing.
 - You cannot operate CATIA. After each change, tell the user briefly what to check in CATIA (menu entry, dialog, Notification Window).
 - Never commit API keys, `deploy.env` or files from the CATIA installation – this repository is public.

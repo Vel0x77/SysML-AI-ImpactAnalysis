@@ -65,6 +65,17 @@ public class PromptLoader {
                     + "Answer the user's questions about this model. Base your answers on the model data.\n"
                     + "{idInstruction}\n";
 
+    /**
+     * Regeln für gemischte Pfade (explicit/implicit) und die Richtung der Ausbreitung. Teil des Impact-Prompts;
+     * die Fassungen ohne diese Regeln gelten weiter als "unverändert" (LEGACY_DEFAULTS).
+     */
+    static final String IMPACT_PATH_RULES =
+            "A path counts as \"explicit\" only if every step in it is a modelled relation; if at least one step has no "
+                    + "modelled relation, the element is \"implicit\". Follow relations in both directions: list the elements that "
+                    + "depend on the changed element (e.g. requirements derived from it, elements that satisfy, verify or refine it) "
+                    + "and the elements the changed element depends on, if the change affects them (e.g. a source requirement that "
+                    + "is no longer fully covered by the requirements derived from it).";
+
     /** Antwortschema der Impact-Analyse (SYS-REQ_US_12_01), dokumentiert in docs/EXPORTFORMATE.md. */
     static final String IMPACT_SCHEMA =
             "Answer with exactly one JSON object and nothing else - no Markdown, no code fences, no text before or after it. Schema:\n"
@@ -84,7 +95,8 @@ public class PromptLoader {
                     + "Rules: list each affected element once; do not list the changed element itself; use only identifiers that occur "
                     + "in the model data; \"direct\" = one step from the changed element, \"indirect\" = through other elements "
                     + "(list them in \"path\"); \"explicit\" = through modelled relations, \"implicit\" = without a modelled relation "
-                    + "(e.g. the text or a value depends on the changed element). If no element is affected, return an empty list.\n";
+                    + "(e.g. the text or a value depends on the changed element). " + IMPACT_PATH_RULES
+                    + " If no element is affected, return an empty list.\n";
 
     /** Impact-Analyse, SysML v1 – inhaltlich identisch zu resources/System_Prompt_Impact.md. */
     static final String DEFAULT_IMPACT_V1 =
@@ -150,6 +162,10 @@ public class PromptLoader {
         // Standardfassungen vor dem Hinweis auf weggelassene Felder (bis Export v7.4)
         LEGACY_DEFAULTS.add(normalize(DEFAULT_V1.replace(" " + V1_OMITTED_FIELDS, "")));
         LEGACY_DEFAULTS.add(normalize(DEFAULT_IMPACT_V1.replace(" " + V1_OMITTED_FIELDS, "")));
+        // Impact-Standardfassungen vor den Regeln zu gemischten Pfaden und zur Richtung (bis 3.6.0)
+        LEGACY_DEFAULTS.add(normalize(DEFAULT_IMPACT_V1.replace(" " + IMPACT_PATH_RULES, "")));
+        LEGACY_DEFAULTS.add(normalize(DEFAULT_IMPACT_V1.replace(" " + V1_OMITTED_FIELDS, "").replace(" " + IMPACT_PATH_RULES, "")));
+        LEGACY_DEFAULTS.add(normalize(DEFAULT_IMPACT_V2_NATIVE.replace(" " + IMPACT_PATH_RULES, "")));
     }
 
     /** Ergebnis: Vorlage (mit Platzhaltern) und woher sie stammt. */

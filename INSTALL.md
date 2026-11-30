@@ -193,7 +193,7 @@ Wichtig: Das **Context window** (Standard 32 768 Tokens) muss größer sein als 
 
 | Skript | Was es tut |
 | --- | --- |
-| `update.bat` | lädt den neuesten Stand des Branches `feature/free-prompt-full-model` von GitHub, baut ihn und installiert ihn. Legt außerdem das Paket für Weg A unter `dist\` ab. Ein Git-Clone ist dafür nicht nötig. |
+| `update.bat` | lädt den neuesten Stand des Branches `main` dieses Repositorys (`Vel0x77/SysML-AI-ImpactAnalysis`) von GitHub, baut ihn und installiert ihn. Legt außerdem das Paket für Weg A unter `dist\` ab. Ein Git-Clone ist dafür nicht nötig. |
 | `build.bat` | baut den Code aus dem eigenen Ordner (für lokale Änderungen), legt das Paket unter `dist\` ab und installiert es |
 | `install.bat` | installiert nur, ohne zu bauen (das ist der Weg A) |
 
@@ -267,6 +267,8 @@ Hinweise:
 
 - `update.bat` braucht ein **Java JDK 17+** (siehe [Weg B](#weg-b--selbst-bauen-entwickler)), weil es das Plugin selbst baut. Ohne JDK die Variante 2 nehmen.
 - Es ist egal, wie alt der Ordner mit `update.bat` ist: Der Code wird immer frisch von GitHub geladen, und die Skripte im Ordner werden dabei gleich mit aktualisiert.
+- Ältere Kopien von `update.bat` aus dem Original-Repository (`yeser-ch/SysML-AI`) laden dessen Stand – ohne Impact-Analyse und OpenRouter. Dann einmal `update.bat` und `update.ps1` aus diesem Repository holen (oder den Ordner neu herunterladen); danach aktualisiert sich das Skript selbst.
+- Meldet das Fenster *Eigene System-Prompts gefunden*, nutzt das Plugin weiter deine im Fenster bearbeitete Fassung. Für die neue Standardfassung im Plugin-Fenster beim System-Prompt **Reset to default** klicken.
 - Meldet das Fenster, dass `System_Prompt.md` *von euch geändert* wurde und erhalten bleibt, ist das in Ordnung. Die neue Fassung liegt daneben als `System_Prompt.md.new`.
 
 ### Variante 2 – mit dem fertigen Paket (ohne Java)

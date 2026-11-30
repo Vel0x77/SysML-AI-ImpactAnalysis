@@ -334,7 +334,9 @@ Der Standard-System-Prompt verlangt genau ein JSON-Objekt ohne weiteren Text:
 | Feld | Bedeutung |
 | --- | --- |
 | `impact` | `direct` = ein Schritt vom geänderten Element, `indirect` = über andere Elemente (stehen in `path`) |
-| `dependency` | `explicit` = über modellierte Beziehungen, `implicit` = ohne modellierte Beziehung (Text, Werte oder Zweck hängen vom geänderten Element ab) |
+| `dependency` | `explicit` = über modellierte Beziehungen, `implicit` = ohne modellierte Beziehung (Text, Werte oder Zweck hängen vom geänderten Element ab). **Gemischter Pfad**: `explicit` nur, wenn jeder Schritt in `path` eine modellierte Beziehung ist; sobald ein Schritt keine hat, `implicit`. |
+
+**Richtung**: Beziehungen werden in beide Richtungen verfolgt. Betroffen sind Elemente, die vom geänderten Element abhängen (z. B. daraus abgeleitete Anforderungen, Elemente mit *satisfy*, *verify*, *refine*), und Elemente, von denen das geänderte Element abhängt, sofern die Änderung sie berührt (z. B. eine Quellanforderung, die durch ihre abgeleiteten Anforderungen nicht mehr vollständig abgedeckt ist). Antworten mit älteren Fassungen des System-Prompts (ohne diese beiden Regeln) sind deshalb nicht direkt vergleichbar.
 
 **Prüfung der Antwort** (`ImpactResult`, SYS-REQ_US_15_03): Pflicht sind nur das Array `affected_elements` und je Eintrag ein nicht leeres `id`. Ergebnis im Log (`json_status`):
 

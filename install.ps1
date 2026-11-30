@@ -47,7 +47,8 @@ function Fwd($p) { return ($p -replace '\\', '/') }
 # Paket prüfen
 # ─────────────────────────────────────────────────────────────────────────────
 $need = @($JarName, 'plugin.xml', 'data_extraction/sysml_flat_export.vm',
-          'data_extraction/sysml_partial_export.vm', 'prompts/System_Prompt.md', 'prompts/System_Prompt_v2.md', 'prompts/System_Prompt_v2_native.md')
+          'data_extraction/sysml_partial_export.vm', 'prompts/System_Prompt.md', 'prompts/System_Prompt_v2.md', 'prompts/System_Prompt_v2_native.md',
+          'prompts/System_Prompt_Impact.md', 'prompts/System_Prompt_Impact_v2_native.md')
 $missing = @($need | Where-Object { -not (Test-Path (Join-Path $SourceDir $_)) })
 if ($missing.Count -gt 0) {
     Fail ("Im Ordner '$SourceDir' fehlen Dateien: $($missing -join ', ').`n" +
@@ -245,8 +246,7 @@ try {
     Copy-Item (Join-Path $SourceDir 'prompts/System_Prompt_v2.md') (Join-Path $promptsDir 'System_Prompt_v2.md') -Force
     Copy-Item (Join-Path $SourceDir 'prompts/System_Prompt_v2_native.md') (Join-Path $promptsDir 'System_Prompt_v2_native.md') -Force
     foreach ($f in 'System_Prompt_Impact.md', 'System_Prompt_Impact_v2_native.md') {
-        $src = Join-Path $SourceDir ('prompts/' + $f)
-        if (Test-Path $src) { Copy-Item $src (Join-Path $promptsDir $f) -Force }
+        Copy-Item (Join-Path $SourceDir ('prompts/' + $f)) (Join-Path $promptsDir $f) -Force
     }
 } catch {
     $msg = $_.Exception.Message
@@ -254,6 +254,17 @@ try {
         Fail "Kopieren fehlgeschlagen: $msg`n   Bitte mit Rechtsklick -> 'Als Administrator ausführen' starten (und CATIA geschlossen lassen)."
     }
     Fail "Kopieren fehlgeschlagen: $msg`n   Ist CATIA wirklich geschlossen?"
+}
+
+# Im Plugin-Fenster bearbeitete System-Prompts (Dokumente\SysML-AI-QA\prompts) haben Vorrang vor den installierten.
+# Dann gilt eine neue Standardfassung (z. B. neue Regeln im Impact-Prompt) erst nach "Reset to default".
+$customPrompts = Join-Path $HOME 'Documents/SysML-AI-QA/prompts'
+$own = @(Get-ChildItem -LiteralPath $customPrompts -Filter 'System_Prompt*.md' -File -ErrorAction SilentlyContinue)
+if ($own.Count -gt 0) {
+    Write-Host ''
+    Warn 'Eigene System-Prompts gefunden – sie werden statt der neuen Standardfassung verwendet:'
+    $own | ForEach-Object { Warn "  - $($_.FullName)" }
+    Info 'Neue Standardfassung nutzen: im Plugin-Fenster beim System-Prompt "Reset to default" klicken.'
 }
 
 Write-Host ''
