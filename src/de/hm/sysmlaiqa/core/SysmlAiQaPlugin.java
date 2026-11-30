@@ -56,6 +56,8 @@ public class SysmlAiQaPlugin extends Plugin {
     public static final String OLLAMA_MODEL_PREF = "sysmlaiqa_ollama_model";
     public static final String OLLAMA_URL_PREF = "sysmlaiqa_ollama_url";
     public static final String OLLAMA_CTX_PREF = "sysmlaiqa_ollama_num_ctx";
+    public static final String OPENROUTER_API_KEY_PREF = "openrouter_api_key";
+    public static final String OPENROUTER_MODEL_PREF = "sysmlaiqa_openrouter_model";
     public static final String TIMEOUT_PREF = "sysmlaiqa_timeout_s";
     public static final String LOG_DIR_PREF = "sysmlaiqa_log_dir";
     public static final String IMPACT_PROMPT_PREF = "sysmlaiqa_impact_prompt";
@@ -70,6 +72,15 @@ public class SysmlAiQaPlugin extends Plugin {
     @Override
     public void init() {
         Preferences prefs = Preferences.userNodeForPackage(SysmlAiQaPlugin.class); //zum speichern des Datenschutz
+
+        // Frage-Fenster bleiben beim Schließen nur ausgeblendet; erst mit dem Projekt werden Export, Chat und Upload verworfen
+        com.nomagic.magicdraw.core.Application.getInstance().getProjectsManager().addProjectListener(
+                new com.nomagic.magicdraw.core.project.ProjectEventListenerAdapter() {
+                    @Override
+                    public void projectClosed(com.nomagic.magicdraw.core.Project project) {
+                        javax.swing.SwingUtilities.invokeLater(() -> de.hm.sysmlaiqa.ui.ExplanationDialog.disposeFor(project));
+                    }
+                });
         String imported = importLegacySettings(prefs);
 
         // Beim allerersten Start noch kein gespeicherter Wert vorhanden -> Default an setzen.
@@ -89,7 +100,7 @@ public class SysmlAiQaPlugin extends Plugin {
 
         // Direkt im Anschluss den API-Key abfragen (nur, wenn der Datenschutz akzeptiert wurde und noch kein Key existiert)
         if ("ACCEPTED".equals(prefs.get(PRIVACY_KEY, "UNKNOWN")) && prefs.get(API_KEY_PREF, "").isEmpty()
-                && !"ollama".equals(prefs.get(PROVIDER_PREF, "gemini"))) {
+                && "gemini".equals(prefs.get(PROVIDER_PREF, "gemini"))) {   // Ollama/OpenRouter: kein Gemini-Schlüssel nötig
             askApiKey(prefs);
         }
 
@@ -223,7 +234,7 @@ public class SysmlAiQaPlugin extends Plugin {
     public static void askApiKey(Preferences prefs) {
         String newKey = JOptionPane.showInputDialog(null,
                 "Please enter your Gemini API Key:\n(This will be saved locally on your device.\n"
-                        + "Using a local LLM via Ollama instead? Click Cancel and choose the provider in the plugin window.)",
+                        + "Using OpenRouter or a local LLM via Ollama instead? Click Cancel and choose the provider in the plugin window.)",
                 DISPLAY_NAME + " – API key",
                 JOptionPane.QUESTION_MESSAGE);
 
@@ -235,6 +246,13 @@ public class SysmlAiQaPlugin extends Plugin {
 
     @Override
     public boolean close() {
+        // Alle Frage-Fenster schließen und die Uploads bei Google löschen
+        try {
+            if (javax.swing.SwingUtilities.isEventDispatchThread()) de.hm.sysmlaiqa.ui.ExplanationDialog.disposeAll();
+            else javax.swing.SwingUtilities.invokeAndWait(de.hm.sysmlaiqa.ui.ExplanationDialog::disposeAll);
+        } catch (Exception e) {
+            System.err.println(LOG_PREFIX + "Closing the windows failed: " + e.getMessage());
+        }
         try {
             // Pfad zum raw_model_data Ordner ermitteln
             // Temporäre Exporte löschen (Kopien für die Auswertung liegen in archive/exports)

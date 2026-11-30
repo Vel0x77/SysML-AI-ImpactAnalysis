@@ -157,6 +157,17 @@ Das Fenster hat oben rechts Minimieren, Maximieren und Schließen und passt sich
 
 Wie es weitergeht und was jede Einstellung bedeutet, steht im **[Benutzerhandbuch](HANDBUCH.md)**.
 
+### Optional – OpenRouter, z. B. NVIDIA Nemotron 3 Ultra (free)
+
+Kostenlose Modelle über <https://openrouter.ai>, ohne lokale Installation.
+
+1. Bei openrouter.ai anmelden und unter **Keys** einen API-Key anlegen.
+2. Im Plugin **Settings…** öffnen, den Key im Abschnitt **OpenRouter** eintragen, **Test** klicken, **Save**.
+3. Im Plugin-Fenster **Provider: OpenRouter (cloud)** wählen. Vorgewählt ist `nvidia/nemotron-3-ultra-550b-a55b:free`; **Refresh** zeigt alle kostenlosen Modelle.
+4. Meldet eine Anfrage *data policy* (HTTP 404): openrouter.ai → Settings → Privacy, kostenlose Endpunkte zulassen. Deren Anbieter dürfen Eingaben (also die Modelldaten) protokollieren.
+
+Kostenlose Modelle: etwa 20 Anfragen pro Minute und 50 pro Tag; mit mindestens 10 gekauften Credits mehr pro Tag.
+
 ### Optional – lokales LLM mit Ollama (ab 3.6)
 
 Statt Gemini kann ein LLM auf dem eigenen Rechner antworten, ohne API-Key und ohne Kosten.

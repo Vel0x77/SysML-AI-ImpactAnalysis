@@ -154,6 +154,14 @@ public class GeminiExplanationService implements ExplanationService {
     /** "Resend model": alle Uploads löschen (auch bei Google), nächste Frage lädt neu hoch. */
     @Override
     public void discardUploadedModel() {
+        discardUploadedModel(0);
+    }
+
+    /**
+     * Wie {@link #discardUploadedModel()}, wartet aber höchstens waitMs auf das Löschen bei Google
+     * (beim Beenden von CATIA, sonst endet die JVM vor dem Löschen). 0 = nicht warten.
+     */
+    public void discardUploadedModel(long waitMs) {
         List<CacheEntry> old;
         synchronized (caches) {
             old = new ArrayList<>(caches.values());
@@ -167,6 +175,29 @@ public class GeminiExplanationService implements ExplanationService {
         }, "SysML-AI-QA-cache-cleanup");
         t.setDaemon(true);
         t.start();
+        if (waitMs > 0) {
+            try {
+                t.join(waitMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** true, wenn das Hochladen für dieses KI-Modell abgelehnt wurde (z. B. Free Tier) – bis "Resend model" inline. */
+    public boolean cachingUnavailable(String model) {
+        synchronized (caches) {
+            return cacheUnsupported.containsKey(model);
+        }
+    }
+
+    /** Ablaufzeit (ms seit 1970) des am längsten gültigen Uploads bei Google, 0 wenn keiner vorliegt. */
+    public long uploadValidUntilMs() {
+        long max = 0;
+        synchronized (caches) {
+            for (CacheEntry e : caches.values()) max = Math.max(max, e.expiresAtMs);
+        }
+        return max > System.currentTimeMillis() ? max : 0;
     }
 
     @Override
@@ -174,7 +205,7 @@ public class GeminiExplanationService implements ExplanationService {
         long start = System.currentTimeMillis();
         String apiKey = getApiKey();
         if (apiKey.isEmpty()) {
-            return Answer.error("No Gemini API key configured. Enter one under \"Settings…\" or choose the provider Ollama.", 0);
+            return Answer.error("No Gemini API key configured. Enter one under \"Settings…\" or choose the provider OpenRouter or Ollama.", 0);
         }
 
         // cancelled wird hier bewusst NICHT zurückgesetzt: Ein Stop, der kurz vor dieser Anfrage kam
@@ -597,7 +628,8 @@ public class GeminiExplanationService implements ExplanationService {
     static boolean isZeroQuota(String body) {
         if (body == null) return false;
         String b = body.replace(" ", "");
-        return b.contains("limit:0,") || b.contains("limit:0\"") || b.contains("\"quotaValue\":\"0\"");
+        // Google schreibt "limit: 0" oder "limit=0, requested=…" (z. B. TotalCachedContentStorageTokensPerModelFreeTier)
+        return b.matches("(?s).*limit[:=]0(?![\\d.]).*") || b.contains("\"quotaValue\":\"0\"");
     }
 
     private static class Attempt {

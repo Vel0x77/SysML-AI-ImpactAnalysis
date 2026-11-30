@@ -94,8 +94,8 @@ public class ShowExplanationAction extends MDAction {
     }
 
     private void checkApiKeyAndOpenDialog(Preferences prefs, Element focus) {
-        // Ein lokales LLM (Ollama) braucht keinen Schlüssel; der Gemini-Schlüssel lässt sich jederzeit unter "Settings…" eintragen.
-        boolean ollama = "ollama".equals(prefs.get(SysmlAiQaPlugin.PROVIDER_PREF, "gemini"));
+        // Ollama und OpenRouter brauchen keinen Gemini-Schlüssel; Schlüssel lassen sich jederzeit unter "Settings…" eintragen.
+        boolean ollama = !"gemini".equals(prefs.get(SysmlAiQaPlugin.PROVIDER_PREF, "gemini"));
         String apiKey = prefs.get(SysmlAiQaPlugin.API_KEY_PREF, "");
         if (apiKey.isEmpty() && !ollama) {
             SysmlAiQaPlugin.askApiKey(prefs);
@@ -104,9 +104,9 @@ public class ShowExplanationAction extends MDAction {
         if (apiKey.isEmpty() && !ollama) {
             // Fenster trotzdem öffnen: dort lässt sich Ollama wählen oder der Schlüssel unter "Settings…" nachtragen
             Application.getInstance().getGUILog().log(SysmlAiQaPlugin.LOG_PREFIX
-                    + "No Gemini API key configured – choose Ollama or enter a key under Settings….");
+                    + "No Gemini API key configured – choose OpenRouter or Ollama, or enter a key under Settings….");
         }
-        new ExplanationDialog(focus).setVisible(true);
+        ExplanationDialog.showFor(focus);   // vorhandenes Fenster des Projekts wieder zeigen (mit Export und Chat)
     }
 
     private static boolean isInTable(java.awt.Component c) {

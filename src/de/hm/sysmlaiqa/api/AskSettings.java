@@ -7,10 +7,11 @@ package de.hm.sysmlaiqa.api;
 public class AskSettings {
     public static final String PROVIDER_GEMINI = "gemini";
     public static final String PROVIDER_OLLAMA = "ollama";
+    public static final String PROVIDER_OPENROUTER = "openrouter";
     public static final String TASK_IMPACT = "impact";
     public static final String TASK_QA = "qa";
 
-    /** LLM-Anbieter: {@link #PROVIDER_GEMINI} (Cloud) oder {@link #PROVIDER_OLLAMA} (lokal, SYS-REQ_US_06_02). */
+    /** LLM-Anbieter: {@link #PROVIDER_GEMINI} (Cloud), {@link #PROVIDER_OPENROUTER} (Cloud) oder {@link #PROVIDER_OLLAMA} (lokal, SYS-REQ_US_06_02). */
     public String provider = PROVIDER_GEMINI;
     /** Aufgabe: Impact-Analyse (Änderungsszenario, JSON-Antwort) oder freie Frage (bisheriges Q&A). */
     public String task = TASK_IMPACT;

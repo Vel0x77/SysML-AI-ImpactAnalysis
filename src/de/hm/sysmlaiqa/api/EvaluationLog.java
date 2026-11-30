@@ -77,12 +77,15 @@ public final class EvaluationLog {
      */
     public static String redact(String text) {
         if (text == null) return null;
-        String key = "";
         try {
-            key = java.util.prefs.Preferences.userNodeForPackage(de.hm.sysmlaiqa.core.SysmlAiQaPlugin.class)
-                    .get(de.hm.sysmlaiqa.core.SysmlAiQaPlugin.API_KEY_PREF, "");
+            java.util.prefs.Preferences prefs = java.util.prefs.Preferences.userNodeForPackage(de.hm.sysmlaiqa.core.SysmlAiQaPlugin.class);
+            for (String pref : new String[]{de.hm.sysmlaiqa.core.SysmlAiQaPlugin.API_KEY_PREF,
+                    de.hm.sysmlaiqa.core.SysmlAiQaPlugin.OPENROUTER_API_KEY_PREF}) {
+                String key = prefs.get(pref, "").trim();
+                if (key.length() >= 8 && text.contains(key)) text = text.replace(key, "<API key removed>");
+            }
         } catch (Throwable ignored) { }
-        return key.length() >= 8 && text.contains(key) ? text.replace(key, "<API key removed>") : text;
+        return text;
     }
 
     /**

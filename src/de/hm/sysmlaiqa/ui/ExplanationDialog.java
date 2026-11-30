@@ -14,6 +14,9 @@
  * 4. Jede Antwort wird mit dem kompletten Versuchsaufbau protokolliert (siehe EvaluationLog).
  * 5. "Show request…" zeigt genau, was gesendet wird; "System prompt…" macht den System-Prompt sichtbar und änderbar.
  *    Eine laufende Anfrage lässt sich mit "Stop" abbrechen.
+ * 6. Schließen blendet das Fenster nur aus: Export, Upload bei Google, Chatverlauf und Einstellungen bleiben
+ *    erhalten, solange CATIA und das Projekt offen sind. "Ask AI..." zeigt dasselbe Fenster wieder (ein Fenster
+ *    je Projekt). Erst beim Schließen des Projekts oder von CATIA wird alles verworfen und der Upload gelöscht.
  */
 
 package de.hm.sysmlaiqa.ui;
@@ -26,6 +29,7 @@ import de.hm.sysmlaiqa.api.AskSettings;
 import de.hm.sysmlaiqa.api.ChangeScenario;
 import de.hm.sysmlaiqa.api.ImpactResult;
 import de.hm.sysmlaiqa.api.OllamaExplanationService;
+import de.hm.sysmlaiqa.api.OpenRouterExplanationService;
 import de.hm.sysmlaiqa.api.PromptLoader;
 import de.hm.sysmlaiqa.api.Evaluation;
 import de.hm.sysmlaiqa.api.EvaluationLog;
@@ -72,7 +76,9 @@ public class ExplanationDialog extends JFrame {
     private JComboBox<String> thinkingBox;
     private final GeminiExplanationService geminiService = new GeminiExplanationService();
     private final OllamaExplanationService ollamaService = new OllamaExplanationService();
+    private final OpenRouterExplanationService openRouterService = new OpenRouterExplanationService();
     static final String PROVIDER_GEMINI_LABEL = "Google Gemini (cloud)";
+    static final String PROVIDER_OPENROUTER_LABEL = "OpenRouter (cloud)";
     static final String PROVIDER_OLLAMA_LABEL = "Ollama (local)";
     static final String TASK_IMPACT_LABEL = "Impact analysis";
     static final String TASK_QA_LABEL = "Free question";
@@ -99,6 +105,12 @@ public class ExplanationDialog extends JFrame {
     private volatile String inputLimitModel = "";
     private int capabilityGeneration = 0;
     private final Preferences prefs = Preferences.userNodeForPackage(SysmlAiQaPlugin.class);
+
+    /** Ein Fenster je CATIA-Projekt; Schließen blendet es nur aus (nur im Swing-Thread benutzen). */
+    private static final java.util.Map<Project, ExplanationDialog> WINDOWS = new java.util.HashMap<>();
+    private Project project;                  // Projekt, zu dem dieses Fenster gehört
+    private long exportedAtMs = 0;            // Zeitpunkt des aktuellen Exports
+    private boolean uploadedOnce = false;     // aktueller Export wurde schon einmal bei Google hochgeladen
 
     // Einstellungen
     private JComboBox<String> modelBox;
@@ -164,7 +176,14 @@ public class ExplanationDialog extends JFrame {
         this.focusElement = focusElement;
 
         setTitle(SysmlAiQaPlugin.DISPLAY_NAME);
-        setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        // Schließen blendet nur aus (Export, Upload und Chat bleiben), siehe hideWindow()
+        setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+        addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override
+            public void windowClosing(java.awt.event.WindowEvent e) {
+                hideWindow();
+            }
+        });
         setLayout(new BorderLayout(8, 8));
         setResizable(true);
 
@@ -173,6 +192,7 @@ public class ExplanationDialog extends JFrame {
         fitToScreen();
         geminiService.setStatusListener(this::showLiveStatus);
         ollamaService.setStatusListener(this::showLiveStatus);
+        openRouterService.setStatusListener(this::showLiveStatus);
         keepAboveCatia();
         addMessage("System", "Choose the <b>context</b> and the <b>format</b> above, then click <b>Export model</b>. "
                 + "The model is only exported from CATIA when you click the button.");
@@ -275,12 +295,103 @@ public class ExplanationDialog extends JFrame {
         if (focus) requestFocus();
     }
 
-    @Override
-    public void dispose() {
-        Frame catia = catiaMainFrame();
-        if (catia != null && catiaFocusListener != null) catia.removeWindowFocusListener(catiaFocusListener);
-        geminiService.setStatusListener(null);
-        ollamaService.setStatusListener(null);
+    // ═══════════════════════════════════════════════════════════════════════
+    // Fenster je Projekt: Schließen blendet nur aus
+    // ═══════════════════════════════════════════════════════════════════════
+
+    /**
+     * "Ask AI...": zeigt das Fenster des aktuellen Projekts wieder (mit Export, Upload und Chat) oder öffnet ein neues.
+     * @param focus angeklicktes bzw. ausgewähltes Element (darf null sein)
+     */
+    public static void showFor(Element focus) {
+        Project p = Application.getInstance().getProject();
+        ExplanationDialog d = WINDOWS.get(p);
+        if (d != null && d.isDisplayable()) {
+            d.reopen(focus);
+            return;
+        }
+        d = new ExplanationDialog(focus);
+        d.project = p;
+        if (p != null) WINDOWS.put(p, d);
+        d.setVisible(true);
+    }
+
+    /** Projekt geschlossen: sein Fenster samt Export, Chat und Upload verwerfen. */
+    public static void disposeFor(Project p) {
+        ExplanationDialog d = WINDOWS.remove(p);
+        if (d != null) d.dispose();
+    }
+
+    /** CATIA wird beendet: alle Fenster verwerfen und die Uploads bei Google löschen (kurz darauf warten). */
+    public static void disposeAll() {
+        List<ExplanationDialog> all = new ArrayList<>(WINDOWS.values());
+        WINDOWS.clear();
+        for (ExplanationDialog d : all) {
+            d.geminiService.discardUploadedModel(5000);   // vor dispose(), das nur im Hintergrund löscht
+            d.dispose();
+        }
+    }
+
+    /** Schließen-Knopf: laufende Anfrage bzw. Testlauf beenden und ausblenden; alles andere bleibt. */
+    private void hideWindow() {
+        saveBounds();
+        cancelRequested = true; // laufenden Testlauf beim Schließen beenden
+        geminiService.cancel();    // ... und die gerade laufende Anfrage auch
+        ollamaService.cancel();
+        openRouterService.cancel();
+        setVisible(false);
+    }
+
+    /** Erneut geöffnet: Fenster zeigen und sagen, was noch geladen ist. */
+    private void reopen(Element focus) {
+        if ((getExtendedState() & Frame.ICONIFIED) != 0) setExtendedState(getExtendedState() & ~Frame.ICONIFIED);
+        setVisible(true);
+        bringToFront(true);
+        StringBuilder msg = new StringBuilder("Window reopened.");
+        if (export != null) {
+            msg.append(" The export from <b>").append(exportedAtMs > 0
+                    ? new java.text.SimpleDateFormat("HH:mm").format(new java.util.Date(exportedAtMs)) : "earlier")
+                    .append("</b> (export ").append(escapeHtml(export.sha)).append(") is still loaded");
+            long until = isGemini() ? geminiService.uploadValidUntilMs() : 0;
+            if (isOllama()) {
+                msg.append("; it is sent to the local model with each question");
+            } else if (isOpenRouter()) {
+                msg.append("; it is sent to OpenRouter with each question");
+            } else if (until > 0) {
+                msg.append(" and uploaded to Google for about another ")
+                        .append(Math.max(1, (until - System.currentTimeMillis()) / 60_000)).append(" min");
+            } else if (!cacheModelBox.isSelected()) {
+                msg.append("; it is sent with each question (<b>Upload model once</b> is off)");
+            } else if (geminiService.cachingUnavailable(currentModel())) {
+                msg.append("; uploading once is not available for ").append(escapeHtml(currentModel()))
+                        .append(" with your API key, so it is sent with each question");
+            } else if (uploadedOnce) {
+                msg.append("; the upload has expired – the next question uploads it again (no new export from CATIA)");
+            } else {
+                msg.append("; it is uploaded with the next question (no new export from CATIA)");
+            }
+            msg.append(". Ask your next question, or click <b>Resend model</b> after changes in CATIA.");
+        }
+        int turns = svc().previousTurns();
+        if (turns > 0) msg.append(" The chat (").append(turns).append(turns == 1 ? " question" : " questions")
+                .append(") continues – <b>New chat</b> clears it.");
+        addMessage("System", msg.toString());
+        if (focus != null && focus != focusElement && focus != scenarioElement) {
+            // Angeklicktes Element als Szenario-Vorschlag wie beim ersten Öffnen; der Context bleibt, damit der Export gültig bleibt
+            setScenarioElement(focus);
+            updateScenarioInfo();
+            if (!(isFocusScope() && export != null)) {
+                focusElement = focus;
+                focusLabel.setText(focusText());
+                updateMentionFocusBox();
+            }
+            addMessage("System", "Clicked element: <b>" + escapeHtml(focus.getHumanName()) + "</b> – set as change scenario. "
+                    + "The context is unchanged; use <b>Take CATIA selection</b> to export its surroundings instead.");
+        }
+        updateControls();
+    }
+
+    private void saveBounds() {
         if (getExtendedState() == Frame.NORMAL) {   // maximiert/minimiert: letzte normale Größe behalten
             Rectangle b = getBounds();
             prefs.putInt(BOUNDS_PREF + "x", b.x);
@@ -288,9 +399,22 @@ public class ExplanationDialog extends JFrame {
             prefs.putInt(BOUNDS_PREF + "w", b.width);
             prefs.putInt(BOUNDS_PREF + "h", b.height);
         }
-        cancelRequested = true; // laufenden Testlauf beim Schließen beenden
+    }
+
+    /** Endgültig schließen (Projekt bzw. CATIA wird geschlossen): Upload bei Google löschen. */
+    @Override
+    public void dispose() {
+        if (project != null && WINDOWS.get(project) == this) WINDOWS.remove(project);
+        Frame catia = catiaMainFrame();
+        if (catia != null && catiaFocusListener != null) catia.removeWindowFocusListener(catiaFocusListener);
+        geminiService.setStatusListener(null);
+        ollamaService.setStatusListener(null);
+        openRouterService.setStatusListener(null);
+        if (isVisible()) saveBounds();
+        cancelRequested = true; // laufenden Testlauf beenden
         geminiService.cancel();    // ... und die gerade laufende Anfrage auch
         ollamaService.cancel();
+        openRouterService.cancel();
         geminiService.discardUploadedModel(); // Upload bei Google löschen (läuft sonst nach 60 min ab)
         super.dispose();
     }
@@ -387,9 +511,10 @@ public class ExplanationDialog extends JFrame {
         c.anchor = GridBagConstraints.WEST;
 
         // Zeile 0: Anbieter + Aufgabe
-        providerBox = new JComboBox<>(new String[]{PROVIDER_GEMINI_LABEL, PROVIDER_OLLAMA_LABEL});
-        providerBox.setToolTipText("<html>Which LLM answers: Google Gemini (cloud, API key) or a local model via Ollama.<br>"
-                + "Address, context window and timeout of Ollama: <b>Settings…</b></html>");
+        providerBox = new JComboBox<>(new String[]{PROVIDER_GEMINI_LABEL, PROVIDER_OPENROUTER_LABEL, PROVIDER_OLLAMA_LABEL});
+        providerBox.setToolTipText("<html>Which LLM answers: Google Gemini (cloud, API key), OpenRouter (cloud, API key,<br>"
+                + "e.g. the free NVIDIA Nemotron 3 Ultra) or a local model via Ollama.<br>"
+                + "API keys, Ollama address and context window, timeout: <b>Settings…</b></html>");
         taskBox = new JComboBox<>(new String[]{TASK_IMPACT_LABEL, TASK_QA_LABEL});
         taskBox.setToolTipText("<html><b>Impact analysis</b>: describe a change (element, type of change, new value); the LLM returns<br>"
                 + "the affected elements as JSON, which is checked and logged.<br><b>Free question</b>: ask anything about the model (as before).</html>");
@@ -401,7 +526,7 @@ public class ExplanationDialog extends JFrame {
         modelBox.setToolTipText("Model ID. Pick one or type any model ID. 'Refresh' loads the models of the provider.");
         modelBox.addActionListener(e -> saveSettings());
         JButton refreshBtn = new JButton("Refresh");
-        refreshBtn.setToolTipText("Load the list of models available from the provider (Gemini: for your API key; Ollama: installed models).");
+        refreshBtn.setToolTipText("Load the list of models available from the provider (Gemini: for your API key; OpenRouter: free models; Ollama: installed models).");
         refreshBtn.addActionListener(e -> refreshModels(refreshBtn));
         JPanel modelRow = new JPanel(new BorderLayout(4, 0));
         modelRow.add(modelBox, BorderLayout.CENTER);
@@ -492,7 +617,7 @@ public class ExplanationDialog extends JFrame {
         // Zeile 3: Optionen
         groundingBox = new JCheckBox("Grounding");
         groundingBox.setToolTipText("<html>Google Search grounding. Off for evaluation: answers should come from the model only.<br>"
-                + "Only Google Gemini (at most 5,000 grounded requests per month); not available with Ollama.</html>");
+                + "Only Google Gemini (at most 5,000 grounded requests per month); not available with OpenRouter or Ollama.</html>");
         freshChatBox = new JCheckBox("New chat per question");
         freshChatBox.setToolTipText("On: every question is answered independently (recommended for tests). Off: follow-up questions keep the conversation.");
         fallbackBox = new JCheckBox("Fallback model");
@@ -559,7 +684,7 @@ public class ExplanationDialog extends JFrame {
         requestBtn.setToolTipText("Shows exactly what the next question sends to the AI (system prompt, model data, chat, question) and lets you save it.");
         requestBtn.addActionListener(e -> showRequest());
         JButton apiKeyBtn = new JButton("Settings…");
-        apiKeyBtn.setToolTipText("Gemini API key, Ollama address and context window, timeout, log folder.");
+        apiKeyBtn.setToolTipText("Gemini and OpenRouter API keys, Ollama address and context window, timeout, log folder.");
         apiKeyBtn.addActionListener(e -> new SettingsDialog(this::settingsSaved).setVisible(true));
         JButton logBtn = new JButton("Open results");
         logBtn.setToolTipText("Opens the results folder (JSON logs, CSV/Excel log, test runs, archive). Folder: see Settings….");
@@ -883,29 +1008,34 @@ public class ExplanationDialog extends JFrame {
     private void switchProvider() {
         boolean ollama = isOllama();
         lastProvider = providerBox.getSelectedItem();
-        prefs.put(SysmlAiQaPlugin.PROVIDER_PREF, ollama ? AskSettings.PROVIDER_OLLAMA : AskSettings.PROVIDER_GEMINI);
-        String model = prefs.get(modelPrefKey(), ollama ? OllamaExplanationService.DEFAULT_MODEL : GeminiExplanationService.DEFAULT_MODELS[0]);
+        prefs.put(SysmlAiQaPlugin.PROVIDER_PREF, providerId());
+        String model = prefs.get(modelPrefKey(), defaultModel());
         loading = true;
         modelBox.removeAllItems();
         for (String m : defaultModelList(model)) modelBox.addItem(m);
         modelBox.setSelectedItem(model);
         // Grounding gibt es nur bei Gemini; der gespeicherte Wert bleibt für die Rückkehr zu Gemini erhalten
-        groundingBox.setSelected(!ollama && prefs.getBoolean(SysmlAiQaPlugin.GROUNDING_PREF, false));
+        groundingBox.setSelected(isGemini() && prefs.getBoolean(SysmlAiQaPlugin.GROUNDING_PREF, false));
         loading = false;
         geminiService.resetConversation();
         ollamaService.resetConversation();
+        openRouterService.resetConversation();
         addMessage("System", "Provider: <b>" + escapeHtml(String.valueOf(providerBox.getSelectedItem())) + "</b>"
-                + (ollama ? " at " + escapeHtml(OllamaExplanationService.baseUrl()) + " (change under <b>Settings…</b>)." : "."));
+                + (ollama ? " at " + escapeHtml(OllamaExplanationService.baseUrl()) + " (change under <b>Settings…</b>)."
+                : isOpenRouter() ? (OpenRouterExplanationService.apiKey().isEmpty()
+                ? ". ⚠ No OpenRouter API key yet – enter it under <b>Settings…</b>." : ".")
+                + " The model data is sent with every question (no upload cache, no grounding, no fallback)."
+                + " Free models allow about 20 requests per minute and 50 per day (more with credits)." : "."));
         updateCapabilities();
         updateControls();
-        if (ollama) refreshModels(null);
+        if (!isGemini()) refreshModels(null);
         if (export != null) countTokensAsync();
     }
 
     /** Nach "Settings…": Adresse/Kontextfenster können sich geändert haben. */
     private void settingsSaved() {
         addMessage("System", "Settings saved. Logs: " + escapeHtml(EvaluationLog.getBaseDir().getAbsolutePath()));
-        if (isOllama()) refreshModels(null);
+        if (!isGemini()) refreshModels(null);
         updateCapabilities();
         if (export != null) countTokensAsync();
     }
@@ -1107,12 +1237,13 @@ public class ExplanationDialog extends JFrame {
 
     private void loadSettings() {
         loading = true;
-        providerBox.setSelectedItem(AskSettings.PROVIDER_OLLAMA.equals(prefs.get(SysmlAiQaPlugin.PROVIDER_PREF, AskSettings.PROVIDER_GEMINI))
-                ? PROVIDER_OLLAMA_LABEL : PROVIDER_GEMINI_LABEL);
+        String provider = prefs.get(SysmlAiQaPlugin.PROVIDER_PREF, AskSettings.PROVIDER_GEMINI);
+        providerBox.setSelectedItem(AskSettings.PROVIDER_OLLAMA.equals(provider) ? PROVIDER_OLLAMA_LABEL
+                : AskSettings.PROVIDER_OPENROUTER.equals(provider) ? PROVIDER_OPENROUTER_LABEL : PROVIDER_GEMINI_LABEL);
         lastProvider = providerBox.getSelectedItem();
         taskBox.setSelectedItem(AskSettings.TASK_QA.equals(prefs.get(SysmlAiQaPlugin.TASK_PREF, AskSettings.TASK_IMPACT))
                 ? TASK_QA_LABEL : TASK_IMPACT_LABEL);
-        String model = prefs.get(modelPrefKey(), isOllama() ? OllamaExplanationService.DEFAULT_MODEL : GeminiExplanationService.DEFAULT_MODELS[0]);
+        String model = prefs.get(modelPrefKey(), defaultModel());
         for (String m : defaultModelList(model)) modelBox.addItem(m);
         modelBox.setSelectedItem(model);
         changeTypeBox.setSelectedItem(prefs.get(SysmlAiQaPlugin.CHANGE_TYPE_PREF, ChangeScenario.REQUIREMENT_TEXT_CHANGED));
@@ -1125,7 +1256,7 @@ public class ExplanationDialog extends JFrame {
         temperatureSpinner.setValue(prefs.getDouble(SysmlAiQaPlugin.TEMPERATURE_PREF, 0.0));
         maxTokensSpinner.setValue(prefs.getInt(SysmlAiQaPlugin.MAX_TOKENS_PREF, 8192));
         repetitionsSpinner.setValue(Math.max(1, Math.min(20, prefs.getInt(SysmlAiQaPlugin.REPETITIONS_PREF, 1))));
-        groundingBox.setSelected(!isOllama() && prefs.getBoolean(SysmlAiQaPlugin.GROUNDING_PREF, false));
+        groundingBox.setSelected(isGemini() && prefs.getBoolean(SysmlAiQaPlugin.GROUNDING_PREF, false));
         freshChatBox.setSelected(prefs.getBoolean(SysmlAiQaPlugin.FRESH_CHAT_PREF, true));
         fallbackBox.setSelected(prefs.getBoolean(SysmlAiQaPlugin.FALLBACK_PREF, false));
         requireIdsBox.setSelected(prefs.getBoolean(SysmlAiQaPlugin.REQUIRE_IDS_PREF, false));
@@ -1174,13 +1305,32 @@ public class ExplanationDialog extends JFrame {
         prefs.putBoolean(SysmlAiQaPlugin.CACHE_MODEL_PREF, cacheModelBox.isSelected());
     }
 
-    /** Dienst des gewählten Anbieters (Gemini oder Ollama). */
+    /** Dienst des gewählten Anbieters (Gemini, OpenRouter oder Ollama). */
     private ExplanationService svc() {
-        return isOllama() ? ollamaService : geminiService;
+        return isOllama() ? ollamaService : isOpenRouter() ? openRouterService : geminiService;
     }
 
     private boolean isOllama() {
         return providerBox != null && PROVIDER_OLLAMA_LABEL.equals(providerBox.getSelectedItem());
+    }
+
+    private boolean isOpenRouter() {
+        return providerBox != null && PROVIDER_OPENROUTER_LABEL.equals(providerBox.getSelectedItem());
+    }
+
+    /** Nur Gemini kennt Upload-Cache, Grounding und Fallback-Modelle. */
+    private boolean isGemini() {
+        return !isOllama() && !isOpenRouter();
+    }
+
+    /** Kennung des Anbieters für Einstellungen und Log (gemini, openrouter, ollama). */
+    private String providerId() {
+        return isOllama() ? AskSettings.PROVIDER_OLLAMA : isOpenRouter() ? AskSettings.PROVIDER_OPENROUTER : AskSettings.PROVIDER_GEMINI;
+    }
+
+    private String defaultModel() {
+        return isOllama() ? OllamaExplanationService.DEFAULT_MODEL
+                : isOpenRouter() ? OpenRouterExplanationService.DEFAULT_MODEL : GeminiExplanationService.DEFAULT_MODELS[0];
     }
 
     private boolean isImpactTask() {
@@ -1198,27 +1348,28 @@ public class ExplanationDialog extends JFrame {
 
     private String normalizeModelId(String raw) {
         String s = raw.trim();
-        if (isOllama()) return s.isEmpty() ? OllamaExplanationService.DEFAULT_MODEL : s;
+        if (!isGemini()) return s.isEmpty() ? defaultModel() : s;
         if (s.startsWith("models/")) s = s.substring("models/".length());
         return s.isEmpty() ? GeminiExplanationService.DEFAULT_MODELS[0] : s;
     }
 
-    /** Modellliste des Anbieters: zuletzt benutztes Modell + Vorschläge (Ollama: nur das gespeicherte, Refresh lädt die installierten). */
+    /** Modellliste des Anbieters: zuletzt benutztes Modell + Vorschläge (Ollama/OpenRouter: gespeichertes + Standard, Refresh lädt die Liste). */
     private List<String> defaultModelList(String current) {
-        if (!isOllama()) return GeminiExplanationService.mergeModelLists(null, current);
+        if (isGemini()) return GeminiExplanationService.mergeModelLists(null, current);
         List<String> l = new ArrayList<>();
         l.add(current);
-        if (!current.equals(OllamaExplanationService.DEFAULT_MODEL)) l.add(OllamaExplanationService.DEFAULT_MODEL);
+        if (!current.equals(defaultModel())) l.add(defaultModel());
         return l;
     }
 
     private String modelPrefKey() {
-        return isOllama() ? SysmlAiQaPlugin.OLLAMA_MODEL_PREF : SysmlAiQaPlugin.MODEL_PREF;
+        return isOllama() ? SysmlAiQaPlugin.OLLAMA_MODEL_PREF
+                : isOpenRouter() ? SysmlAiQaPlugin.OPENROUTER_MODEL_PREF : SysmlAiQaPlugin.MODEL_PREF;
     }
 
     private AskSettings currentSettings() {
         AskSettings s = new AskSettings();
-        s.provider = isOllama() ? AskSettings.PROVIDER_OLLAMA : AskSettings.PROVIDER_GEMINI;
+        s.provider = providerId();
         s.task = currentTask();
         s.scenario = isImpactTask() ? buildScenario() : null;
         s.numCtx = OllamaExplanationService.configuredNumCtx();
@@ -1229,10 +1380,10 @@ public class ExplanationDialog extends JFrame {
         s.maxOutputTokens = ((Number) maxTokensSpinner.getValue()).intValue();
         s.grounding = groundingBox.isEnabled() && groundingBox.isSelected();
         s.freshChat = freshChatBox.isSelected();
-        s.allowFallback = fallbackBox.isSelected() && !isOllama();
+        s.allowFallback = fallbackBox.isSelected() && isGemini();
         s.requireIds = requireIdsBox.isSelected() && !isImpactTask();
         s.repetitions = ((Number) repetitionsSpinner.getValue()).intValue();
-        s.cacheModel = cacheModelBox.isSelected() && !isOllama();   // Ollama hat keinen Upload-Cache
+        s.cacheModel = cacheModelBox.isSelected() && isGemini();   // Ollama und OpenRouter haben keinen Upload-Cache
         String th = thinkingBox.isEnabled() ? (String) thinkingBox.getSelectedItem() : null;
         s.thinkingLevel = th == null || th.startsWith("Model") ? "default" : th.toLowerCase();
         s.scope = export != null && export.isNative() ? "SYSML_V2_FILES"
@@ -1517,6 +1668,8 @@ public class ExplanationDialog extends JFrame {
         if (btn != null) btn.setEnabled(false);
         final ExplanationService service = svc();
         final boolean ollama = isOllama();
+        final boolean openRouter = isOpenRouter();
+        final Object providerAtStart = providerBox.getSelectedItem();
         new SwingWorker<List<String>, Void>() {
             @Override
             protected List<String> doInBackground() {
@@ -1526,14 +1679,14 @@ public class ExplanationDialog extends JFrame {
             @Override
             protected void done() {
                 if (btn != null) btn.setEnabled(true);
-                if (ollama != isOllama()) return;   // inzwischen Anbieter gewechselt
+                if (providerAtStart != providerBox.getSelectedItem()) return;   // inzwischen Anbieter gewechselt
                 try {
                     List<String> fromApi = get();
                     String current = currentModel();
                     loading = true;
                     modelBox.removeAllItems();
                     List<String> all;
-                    if (ollama) {
+                    if (ollama || openRouter) {
                         all = new ArrayList<>(fromApi);
                         if (!all.contains(current)) all.add(0, current);
                     } else {
@@ -1546,10 +1699,17 @@ public class ExplanationDialog extends JFrame {
                         addMessage("System", "⚠ <b>" + escapeHtml(current) + "</b> is not installed in Ollama. Choose one of the "
                                 + fromApi.size() + " installed models or run <tt>ollama pull " + escapeHtml(current) + "</tt>.");
                     }
+                    if (openRouter && !fromApi.isEmpty() && !fromApi.contains(current)) {
+                        addMessage("System", "Note: <b>" + escapeHtml(current) + "</b> is not a free model at OpenRouter"
+                                + " (or no longer listed). The list shows the " + fromApi.size() + " free models.");
+                    }
                     addMessage("System", fromApi.isEmpty()
                             ? (ollama ? "Could not load the models from Ollama at " + escapeHtml(OllamaExplanationService.baseUrl())
-                            + " – is Ollama running? (Settings… → Test)" : "Could not load the model list (see CATIA log). Default models are shown.")
-                            : fromApi.size() + (ollama ? " models installed in Ollama." : " models available for your API key."));
+                            + " – is Ollama running? (Settings… → Test)"
+                            : openRouter ? "Could not load the model list from OpenRouter (see CATIA log)."
+                            : "Could not load the model list (see CATIA log). Default models are shown.")
+                            : fromApi.size() + (ollama ? " models installed in Ollama."
+                            : openRouter ? " free models available at OpenRouter." : " models available for your API key."));
                     updateCapabilities();
                 } catch (Exception ex) {
                     loading = false;
@@ -1690,6 +1850,8 @@ public class ExplanationDialog extends JFrame {
     /** Neuer Export bzw. neues Format ist bereit: Chat zurücksetzen, Größe anzeigen, Tokens zählen. */
     private void applyExport(ModelExport ex, boolean newExport) {
         export = ex;
+        if (newExport) exportedAtMs = System.currentTimeMillis();
+        uploadedOnce = false;   // svc().discardUploadedModel() weiter unten löscht den Upload
         // Neuer Export (evtl. anderes Format): Kennung des übernommenen Elements in der Form dieses Exports,
         // sofern der Nutzer sie nicht von Hand geändert hat
         if (scenarioElement != null && scenarioIdField.getText().equals(scenarioAutoId)) setScenarioElement(scenarioElement);
@@ -1700,7 +1862,7 @@ public class ExplanationDialog extends JFrame {
         addMessage("System", escapeHtml(exportStatusText()) + "<br>"
                 + (newExport ? "" : "Format changed – same model, now as " + (ex.isV2() ? "SysML v2 textual notation" : "SysML v1 JSON") + ".<br>")
                 + (ex.isNative() ? escapeHtml(ex.scopeDetail) + "<br>" : "")
-                + (cacheModelBox.isSelected() && !isOllama()
+                + (cacheModelBox.isSelected() && isGemini()
                 ? "The model will be uploaded once with your first question; after that only questions are sent."
                 : "The model is sent with each request.")
                 + (isImpactTask()
@@ -2165,6 +2327,7 @@ public class ExplanationDialog extends JFrame {
             return;
         }
         if ("cache_new".equals(a.transfer)) {
+            uploadedOnce = true;
             addMessage("System", "Model uploaded to Google for " + escapeHtml(a.modelUsed)
                     + " (valid 60 min). Next questions send only the question – until you click <b>Resend model</b>.");
             exportStatusLabel.setText(exportStatusLabel.getText().replaceAll(" · uploaded.*$", "")
@@ -2267,9 +2430,9 @@ public class ExplanationDialog extends JFrame {
         }
         if (mentionFocusBox != null && impact) mentionFocusBox.setEnabled(false);
         else if (mentionFocusBox != null) mentionFocusBox.setEnabled(focusElement != null && !busy);
-        boolean ollama = isOllama();
-        if (fallbackBox != null) fallbackBox.setEnabled(!ollama && !busy);
-        if (cacheModelBox != null) cacheModelBox.setEnabled(!ollama && !busy);
+        boolean gemini = isGemini();
+        if (fallbackBox != null) fallbackBox.setEnabled(gemini && !busy);
+        if (cacheModelBox != null) cacheModelBox.setEnabled(gemini && !busy);
         if (providerBox != null) providerBox.setEnabled(!busy);
         if (taskBox != null) taskBox.setEnabled(!busy);
         if (requestRunning || suiteRunning) {

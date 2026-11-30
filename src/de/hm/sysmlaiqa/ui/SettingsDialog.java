@@ -2,6 +2,7 @@ package de.hm.sysmlaiqa.ui;
 
 import de.hm.sysmlaiqa.api.EvaluationLog;
 import de.hm.sysmlaiqa.api.OllamaExplanationService;
+import de.hm.sysmlaiqa.api.OpenRouterExplanationService;
 import de.hm.sysmlaiqa.core.SysmlAiQaPlugin;
 
 import javax.swing.*;
@@ -13,6 +14,7 @@ import java.util.prefs.Preferences;
 /**
  * "Settings…": Zugang zu den LLM-Anbietern und Ablage der Protokolle.
  * - Gemini-API-Schlüssel, maskiert (SYS-REQ_US_16_02)
+ * - OpenRouter-API-Schlüssel, maskiert, mit Test des Schlüssels
  * - Ollama: Adresse und Kontextfenster (num_ctx), schnell änderbar, mit Verbindungstest (SYS-REQ_US_06_02)
  * - Zeitlimit einer Anfrage (SYS-REQ_US_15_01, Standard 120 s)
  * - Ordner für Protokolle (SYS-REQ_US_13_02)
@@ -24,6 +26,7 @@ public class SettingsDialog extends JDialog {
     private final Preferences prefs = Preferences.userNodeForPackage(SysmlAiQaPlugin.class);
     private final Runnable onSave;
     private JPasswordField apiKeyField;
+    private JPasswordField openRouterKeyField;
     private JTextField ollamaUrlField;
     private JSpinner numCtxSpinner;
     private JSpinner timeoutSpinner;
@@ -63,6 +66,19 @@ public class SettingsDialog extends JDialog {
         show.addActionListener(e -> apiKeyField.setEchoChar(show.isSelected() ? (char) 0 : '•'));
         row = addRow(form, c, row, "API key:", apiKeyField, show);
 
+        row = section(form, c, row, "OpenRouter (e.g. NVIDIA Nemotron 3 Ultra, free)");
+        openRouterKeyField = new JPasswordField();
+        openRouterKeyField.setToolTipText("Your OpenRouter API key from openrouter.ai/keys (saved locally on this computer, never written to logs).");
+        JPanel orButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        JCheckBox showOr = new JCheckBox("Show");
+        showOr.addActionListener(e -> openRouterKeyField.setEchoChar(showOr.isSelected() ? (char) 0 : '•'));
+        JButton testOr = new JButton("Test");
+        testOr.setToolTipText("Checks the entered key with OpenRouter.");
+        testOr.addActionListener(e -> testOpenRouter(testOr));
+        orButtons.add(showOr);
+        orButtons.add(testOr);
+        row = addRow(form, c, row, "API key:", openRouterKeyField, orButtons);
+
         row = section(form, c, row, "Ollama (local LLM)");
         ollamaUrlField = new JTextField();
         ollamaUrlField.setToolTipText("Address of the Ollama server, default " + OllamaExplanationService.DEFAULT_URL);
@@ -77,7 +93,7 @@ public class SettingsDialog extends JDialog {
 
         row = section(form, c, row, "Requests and logs");
         timeoutSpinner = new JSpinner(new SpinnerNumberModel(120, 10, 3600, 10));
-        timeoutSpinner.setToolTipText("A request that takes longer is stopped with a timeout message (both providers).");
+        timeoutSpinner.setToolTipText("A request that takes longer is stopped with a timeout message (all providers).");
         row = addRow(form, c, row, "Timeout (s):", timeoutSpinner, null);
         logDirField = new JTextField();
         logDirField.setToolTipText("<html>Folder for the logs (json/ per request, answers_log.csv/.xlsx, test runs, archive).<br>"
@@ -165,8 +181,38 @@ public class SettingsDialog extends JDialog {
         }.execute();
     }
 
+    /** Prüft den eingetragenen (noch nicht gespeicherten) OpenRouter-Schlüssel. */
+    private void testOpenRouter(JButton btn) {
+        String key = new String(openRouterKeyField.getPassword()).trim();
+        if (key.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Enter the OpenRouter API key first (openrouter.ai → Keys).", getTitle(),
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        btn.setEnabled(false);
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                return OpenRouterExplanationService.testKey(key);
+            }
+
+            @Override
+            protected void done() {
+                btn.setEnabled(true);
+                try {
+                    JOptionPane.showMessageDialog(SettingsDialog.this, get(), getTitle(), JOptionPane.INFORMATION_MESSAGE);
+                } catch (Exception ex) {
+                    Throwable c = ex.getCause() != null ? ex.getCause() : ex;
+                    JOptionPane.showMessageDialog(SettingsDialog.this, EvaluationLog.redact(String.valueOf(c.getMessage())),
+                            getTitle(), JOptionPane.ERROR_MESSAGE);
+                }
+            }
+        }.execute();
+    }
+
     private void loadSettings() {
         apiKeyField.setText(prefs.get(SysmlAiQaPlugin.API_KEY_PREF, ""));
+        openRouterKeyField.setText(prefs.get(SysmlAiQaPlugin.OPENROUTER_API_KEY_PREF, ""));
         ollamaUrlField.setText(prefs.get(SysmlAiQaPlugin.OLLAMA_URL_PREF, OllamaExplanationService.DEFAULT_URL));
         numCtxSpinner.setValue(Math.max(2048, Math.min(1048576, prefs.getInt(SysmlAiQaPlugin.OLLAMA_CTX_PREF, OllamaExplanationService.DEFAULT_NUM_CTX))));
         timeoutSpinner.setValue(Math.max(10, Math.min(3600, prefs.getInt(SysmlAiQaPlugin.TIMEOUT_PREF, 120))));
@@ -190,6 +236,7 @@ public class SettingsDialog extends JDialog {
             return;
         }
         prefs.put(SysmlAiQaPlugin.API_KEY_PREF, new String(apiKeyField.getPassword()).trim());
+        prefs.put(SysmlAiQaPlugin.OPENROUTER_API_KEY_PREF, new String(openRouterKeyField.getPassword()).trim());
         prefs.put(SysmlAiQaPlugin.OLLAMA_URL_PREF, url.isEmpty() ? OllamaExplanationService.DEFAULT_URL : url);
         prefs.putInt(SysmlAiQaPlugin.OLLAMA_CTX_PREF, ((Number) numCtxSpinner.getValue()).intValue());
         prefs.putInt(SysmlAiQaPlugin.TIMEOUT_PREF, ((Number) timeoutSpinner.getValue()).intValue());

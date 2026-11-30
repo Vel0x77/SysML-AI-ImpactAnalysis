@@ -111,7 +111,7 @@ public final class ExcelExport {
                 {"plugin_version", "Version des Plugins"},
                 {"run_uid", "Eindeutige Lauf-ID dieser Anfrage = Dateiname des JSON-Protokolls (json/<run_uid>.json)"},
                 {"run_status", "success / failed / cancelled / invalid_response (Antwort ohne gültiges JSON nach Schema)"},
-                {"provider", "LLM-Anbieter: gemini oder ollama"},
+                {"provider", "LLM-Anbieter: gemini, openrouter oder ollama"},
                 {"task", "impact = Impact-Analyse mit Änderungsszenario, qa = freie Frage"},
                 {"change_element", "Änderungsszenario: Kennung des geänderten Elements (v1: Element-ID, v2: qualifizierter Name)"},
                 {"change_type", "Änderungsszenario: Art der Änderung"},
