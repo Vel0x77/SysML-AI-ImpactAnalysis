@@ -66,15 +66,24 @@ public class PromptLoader {
                     + "{idInstruction}\n";
 
     /**
-     * Regeln für gemischte Pfade (explicit/implicit) und die Richtung der Ausbreitung. Teil des Impact-Prompts;
-     * die Fassungen ohne diese Regeln gelten weiter als "unverändert" (LEGACY_DEFAULTS).
+     * Klassen der betroffenen Elemente – dieselben Begriffe und Definitionen wie im Bewertungsblatt der Studie
+     * (Impact Analysis Test Plan, Blatt "Instructions", Abschnitt 5): direct / indirect / semantic.
+     * Dazu: Containment, Pfade mit einem Schritt ohne Beziehung und die Richtung der Ausbreitung.
      */
-    static final String IMPACT_PATH_RULES =
-            "A path counts as \"explicit\" only if every step in it is a modelled relation; if at least one step has no "
-                    + "modelled relation, the element is \"implicit\". Follow relations in both directions: list the elements that "
-                    + "depend on the changed element (e.g. requirements derived from it, elements that satisfy, verify or refine it) "
-                    + "and the elements the changed element depends on, if the change affects them (e.g. a source requirement that "
-                    + "is no longer fully covered by the requirements derived from it).";
+    static final String IMPACT_CLASS_RULES =
+            "Class of an affected element (how the change reaches it along \"path\"): "
+                    + "\"direct\" = the element is linked to the changed element by one relationship; "
+                    + "\"indirect\" = the element is reached only through two or more relationships (list the elements in between in \"path\"); "
+                    + "\"semantic\" = the element is affected, but no relationship in the model leads to it (only text or domain knowledge). "
+                    + "A relationship is a relation modelled in the model data, including ownership (containment); a dependency that "
+                    + "exists only in a text, a value or through domain knowledge is not a relationship. If at least one step in \"path\" "
+                    + "is not a relationship, the class is \"semantic\". "
+                    + "Containment: an element is not affected just because it has the same owner as the changed element or an affected "
+                    + "element; follow ownership only where the change actually reaches the owner or the owned element. Name the affected "
+                    + "elements themselves: naming a package or subsystem does not cover the elements inside it. "
+                    + "Follow relations in both directions: list the elements that depend on the changed element (e.g. requirements "
+                    + "derived from it, elements that satisfy, verify or refine it) and the elements the changed element depends on, "
+                    + "if the change affects them (e.g. a source requirement that is no longer fully covered by the requirements derived from it).";
 
     /** Antwortschema der Impact-Analyse (SYS-REQ_US_12_01), dokumentiert in docs/EXPORTFORMATE.md. */
     static final String IMPACT_SCHEMA =
@@ -85,18 +94,22 @@ public class PromptLoader {
                     + "    {\n"
                     + "      \"id\": \"<identifier exactly as in the model data>\",\n"
                     + "      \"name\": \"<name of the element>\",\n"
-                    + "      \"impact\": \"direct | indirect\",\n"
-                    + "      \"dependency\": \"explicit | implicit\",\n"
+                    + "      \"class\": \"direct | indirect | semantic\",\n"
                     + "      \"path\": [\"<identifier of the changed element>\", \"<identifier>\", \"<identifier of this element>\"],\n"
                     + "      \"reason\": \"<one sentence why this element is affected>\"\n"
                     + "    }\n"
                     + "  ]\n"
                     + "}\n"
                     + "Rules: list each affected element once; do not list the changed element itself; use only identifiers that occur "
-                    + "in the model data; \"direct\" = one step from the changed element, \"indirect\" = through other elements "
-                    + "(list them in \"path\"); \"explicit\" = through modelled relations, \"implicit\" = without a modelled relation "
-                    + "(e.g. the text or a value depends on the changed element). " + IMPACT_PATH_RULES
+                    + "in the model data, exactly as written there. " + IMPACT_CLASS_RULES
                     + " If no element is affected, return an empty list.\n";
+
+    /** Wie die Elemente gefunden werden: Beziehungen und Inhalt (Text, Werte) samt Fachwissen – für "semantic". */
+    static final String IMPACT_SEMANTIC_HINT =
+            "Also find the elements that are affected although no relationship leads to them: read the names, documentation, "
+                    + "requirement texts, values and constraints of the elements and use engineering and domain knowledge "
+                    + "(e.g. a requirement whose text depends on the changed value, or a component whose design physically depends "
+                    + "on it). Name only elements that exist in the model data.\n";
 
     /** Impact-Analyse, SysML v1 – inhaltlich identisch zu resources/System_Prompt_Impact.md. */
     static final String DEFAULT_IMPACT_V1 =
@@ -106,10 +119,10 @@ public class PromptLoader {
                     + "(outgoing_relations, routing_details, association_ends, connector_details). "
                     + "Relations reference other elements by id. The identifier of an element is its id. " + V1_OMITTED_FIELDS + "\n"
                     + "The user describes a change scenario: the changed element (its id), the type of change and optionally the new value.\n"
-                    + "Determine every model element that is affected by this change, directly or indirectly. Consider explicit "
-                    + "dependencies (modelled relations such as deriveReqt, satisfy, verify, refine, trace, allocate, generalization, "
-                    + "ownership, typing, connectors) and implicit dependencies (no modelled relation, but the text, values or purpose "
-                    + "of the element depend on the changed element). Base your answer on the model data only.\n"
+                    + "Determine every model element that is affected by this change. Follow the relationships in the model "
+                    + "(modelled relations such as deriveReqt, satisfy, verify, refine, trace, allocate, generalization, ownership, "
+                    + "typing, connectors, transitions). "
+                    + IMPACT_SEMANTIC_HINT
                     + IMPACT_SCHEMA;
 
     /** Impact-Analyse, SysML v2 aus CATIA – inhaltlich identisch zu resources/System_Prompt_Impact_v2_native.md. */
@@ -122,10 +135,10 @@ public class PromptLoader {
                     + "by underscores (e.g. part, use_case, connection, part_def), and n counts the unnamed elements with this keyword "
                     + "inside the same owner in the order of the text, starting at 1 (e.g. RobotSystem::connection_1).\n"
                     + "The user describes a change scenario: the changed element (its qualified name), the type of change and optionally the new value.\n"
-                    + "Determine every definition and usage that is affected by this change, directly or indirectly. Consider explicit "
-                    + "dependencies (membership, specialization, typing, redefinition, subsetting, satisfy, verify, derivation, "
-                    + "allocation, connections, flows, bindings, dependencies) and implicit dependencies (no modelled relation, but the "
-                    + "text, attribute values or purpose of the element depend on the changed element). Base your answer on the model data only.\n"
+                    + "Determine every definition and usage that is affected by this change. Follow the relationships in the model "
+                    + "(membership, specialization, typing, redefinition, subsetting, satisfy, verify, derivation, allocation, "
+                    + "connections, flows, bindings, transitions, dependencies). "
+                    + IMPACT_SEMANTIC_HINT
                     + IMPACT_SCHEMA;
 
     /** Standard-Prompt (Eingabefeld "Prompt") der Impact-Analyse (SYS-REQ_US_09_02). */
@@ -144,6 +157,72 @@ public class PromptLoader {
             "Whenever you mention a model element, add its id (the short name in angle brackets) directly after the name "
                     + "in the form [id:<id>], for example: Battery [id:_19_0_abc_123].";
 
+    // ---- Impact-Standardfassungen bis 3.6.0 (impact direct/indirect + dependency explicit/implicit). Nur noch für
+    // LEGACY_DEFAULTS: eine unveränderte installierte Fassung davon zählt als Standard und wird ersetzt.
+
+    /**
+     * Regeln für gemischte Pfade (explicit/implicit) und die Richtung der Ausbreitung. Teil des Impact-Prompts;
+     * die Fassungen ohne diese Regeln gelten weiter als "unverändert" (LEGACY_DEFAULTS).
+     */
+    private static final String OLD_IMPACT_PATH_RULES =
+            "A path counts as \"explicit\" only if every step in it is a modelled relation; if at least one step has no "
+                    + "modelled relation, the element is \"implicit\". Follow relations in both directions: list the elements that "
+                    + "depend on the changed element (e.g. requirements derived from it, elements that satisfy, verify or refine it) "
+                    + "and the elements the changed element depends on, if the change affects them (e.g. a source requirement that "
+                    + "is no longer fully covered by the requirements derived from it).";
+
+    /** Antwortschema der Impact-Analyse (SYS-REQ_US_12_01), dokumentiert in docs/EXPORTFORMATE.md. */
+    private static final String OLD_IMPACT_SCHEMA =
+            "Answer with exactly one JSON object and nothing else - no Markdown, no code fences, no text before or after it. Schema:\n"
+                    + "{\n"
+                    + "  \"changed_element\": \"<identifier of the changed element>\",\n"
+                    + "  \"affected_elements\": [\n"
+                    + "    {\n"
+                    + "      \"id\": \"<identifier exactly as in the model data>\",\n"
+                    + "      \"name\": \"<name of the element>\",\n"
+                    + "      \"impact\": \"direct | indirect\",\n"
+                    + "      \"dependency\": \"explicit | implicit\",\n"
+                    + "      \"path\": [\"<identifier of the changed element>\", \"<identifier>\", \"<identifier of this element>\"],\n"
+                    + "      \"reason\": \"<one sentence why this element is affected>\"\n"
+                    + "    }\n"
+                    + "  ]\n"
+                    + "}\n"
+                    + "Rules: list each affected element once; do not list the changed element itself; use only identifiers that occur "
+                    + "in the model data; \"direct\" = one step from the changed element, \"indirect\" = through other elements "
+                    + "(list them in \"path\"); \"explicit\" = through modelled relations, \"implicit\" = without a modelled relation "
+                    + "(e.g. the text or a value depends on the changed element). " + OLD_IMPACT_PATH_RULES
+                    + " If no element is affected, return an empty list.\n";
+
+    /** Impact-Analyse, SysML v1 – inhaltlich identisch zu resources/System_Prompt_Impact.md. */
+    private static final String OLD_IMPACT_V1 =
+            "You are an assistant for change impact analysis of SysML v1 models created in CATIA Magic.\n"
+                    + "With the first user message you receive the model as a JSON export: a flat list of elements, "
+                    + "each with id, name, type, stereotypes, owner_id, documentation, values and relations "
+                    + "(outgoing_relations, routing_details, association_ends, connector_details). "
+                    + "Relations reference other elements by id. The identifier of an element is its id. " + V1_OMITTED_FIELDS + "\n"
+                    + "The user describes a change scenario: the changed element (its id), the type of change and optionally the new value.\n"
+                    + "Determine every model element that is affected by this change, directly or indirectly. Consider explicit "
+                    + "dependencies (modelled relations such as deriveReqt, satisfy, verify, refine, trace, allocate, generalization, "
+                    + "ownership, typing, connectors) and implicit dependencies (no modelled relation, but the text, values or purpose "
+                    + "of the element depend on the changed element). Base your answer on the model data only.\n"
+                    + OLD_IMPACT_SCHEMA;
+
+    /** Impact-Analyse, SysML v2 aus CATIA – inhaltlich identisch zu resources/System_Prompt_Impact_v2_native.md. */
+    private static final String OLD_IMPACT_V2_NATIVE =
+            "You are an assistant for change impact analysis of SysML v2 models created in CATIA Magic.\n"
+                    + "With the first user message you receive the model in SysML v2 textual notation, as exported by CATIA Magic. "
+                    + "If the model consists of several files, each file starts with a line \"// ===== File: <name> =====\".\n"
+                    + "The identifier of an element is its qualified name, e.g. RobotSystem::Power::battery. An element without a name "
+                    + "is identified as <qualified name of its owner>::<keyword>_<n>: the keyword of its declaration with spaces replaced "
+                    + "by underscores (e.g. part, use_case, connection, part_def), and n counts the unnamed elements with this keyword "
+                    + "inside the same owner in the order of the text, starting at 1 (e.g. RobotSystem::connection_1).\n"
+                    + "The user describes a change scenario: the changed element (its qualified name), the type of change and optionally the new value.\n"
+                    + "Determine every definition and usage that is affected by this change, directly or indirectly. Consider explicit "
+                    + "dependencies (membership, specialization, typing, redefinition, subsetting, satisfy, verify, derivation, "
+                    + "allocation, connections, flows, bindings, dependencies) and implicit dependencies (no modelled relation, but the "
+                    + "text, attribute values or purpose of the element depend on the changed element). Base your answer on the model data only.\n"
+                    + OLD_IMPACT_SCHEMA;
+
     /** Prüfsummen (normalisiert) früher ausgelieferter Standardfassungen – gelten als "nicht geändert". */
     private static final Set<String> LEGACY_DEFAULTS = new HashSet<>(Arrays.asList(
             "You are an assistant for SysML v1 models created in CATIA Magic.\n"
@@ -161,11 +240,13 @@ public class PromptLoader {
     static {
         // Standardfassungen vor dem Hinweis auf weggelassene Felder (bis Export v7.4)
         LEGACY_DEFAULTS.add(normalize(DEFAULT_V1.replace(" " + V1_OMITTED_FIELDS, "")));
-        LEGACY_DEFAULTS.add(normalize(DEFAULT_IMPACT_V1.replace(" " + V1_OMITTED_FIELDS, "")));
-        // Impact-Standardfassungen vor den Regeln zu gemischten Pfaden und zur Richtung (bis 3.6.0)
-        LEGACY_DEFAULTS.add(normalize(DEFAULT_IMPACT_V1.replace(" " + IMPACT_PATH_RULES, "")));
-        LEGACY_DEFAULTS.add(normalize(DEFAULT_IMPACT_V1.replace(" " + V1_OMITTED_FIELDS, "").replace(" " + IMPACT_PATH_RULES, "")));
-        LEGACY_DEFAULTS.add(normalize(DEFAULT_IMPACT_V2_NATIVE.replace(" " + IMPACT_PATH_RULES, "")));
+        LEGACY_DEFAULTS.add(normalize(OLD_IMPACT_V1.replace(" " + V1_OMITTED_FIELDS, "")));
+        // Impact-Standardfassungen mit impact/dependency (bis 3.6.0), mit und ohne Regeln zu gemischten Pfaden
+        LEGACY_DEFAULTS.add(normalize(OLD_IMPACT_V1));
+        LEGACY_DEFAULTS.add(normalize(OLD_IMPACT_V2_NATIVE));
+        LEGACY_DEFAULTS.add(normalize(OLD_IMPACT_V1.replace(" " + OLD_IMPACT_PATH_RULES, "")));
+        LEGACY_DEFAULTS.add(normalize(OLD_IMPACT_V1.replace(" " + V1_OMITTED_FIELDS, "").replace(" " + OLD_IMPACT_PATH_RULES, "")));
+        LEGACY_DEFAULTS.add(normalize(OLD_IMPACT_V2_NATIVE.replace(" " + OLD_IMPACT_PATH_RULES, "")));
     }
 
     /** Ergebnis: Vorlage (mit Platzhaltern) und woher sie stammt. */

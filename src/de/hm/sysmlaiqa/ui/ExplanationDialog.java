@@ -2382,7 +2382,9 @@ public class ExplanationDialog extends JFrame {
                 String id = de.hm.sysmlaiqa.api.Json.str(e.get("id"));
                 String name = de.hm.sysmlaiqa.api.Json.str(e.get("name"));
                 if (name.isEmpty() && ex != null && ex.namesById.containsKey(id)) name = ex.namesById.get(id);
-                String kind = de.hm.sysmlaiqa.api.Json.str(e.get("impact")) + (e.get("dependency") == null ? ""
+                // "class" (direct/indirect/semantic) seit dem Prompt nach dem Bewertungsblatt; ältere Antworten: impact, dependency
+                String kind = de.hm.sysmlaiqa.api.Json.str(e.get("class"));
+                if (kind.isEmpty()) kind = de.hm.sysmlaiqa.api.Json.str(e.get("impact")) + (e.get("dependency") == null ? ""
                         : ", " + de.hm.sysmlaiqa.api.Json.str(e.get("dependency")));
                 sb.append("<br>&nbsp;&nbsp;• ").append(ir.unknownIds.contains(id) ? "<span style='color:#B00020'>" : "<span>")
                         .append("<b>").append(escapeHtml(name.isEmpty() ? id : name)).append("</b> <tt>").append(escapeHtml(id)).append("</tt></span>")

@@ -13,8 +13,8 @@ import java.util.Set;
  * Schema (siehe docs/EXPORTFORMATE.md):
  * <pre>
  * { "changed_element": "&lt;id&gt;",
- *   "affected_elements": [ { "id": "&lt;id&gt;", "name": "...", "impact": "direct|indirect",
- *                            "dependency": "explicit|implicit", "path": ["&lt;id&gt;", ...], "reason": "..." } ] }
+ *   "affected_elements": [ { "id": "&lt;id&gt;", "name": "...", "class": "direct|indirect|semantic",
+ *                            "path": ["&lt;id&gt;", ...], "reason": "..." } ] }
  * </pre>
  * Pflicht ist nur: ein JSON-Objekt mit dem Array "affected_elements", jedes Element mit nicht leerem "id".
  *

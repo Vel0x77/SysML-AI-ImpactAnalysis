@@ -322,8 +322,7 @@ Der Standard-System-Prompt verlangt genau ein JSON-Objekt ohne weiteren Text:
     {
       "id": "<Kennung genau wie in den Modelldaten>",
       "name": "<Name>",
-      "impact": "direct | indirect",
-      "dependency": "explicit | implicit",
+      "class": "direct | indirect | semantic",
       "path": ["<Kennung des geänderten Elements>", "<Kennung>", "<Kennung dieses Elements>"],
       "reason": "<ein Satz, warum das Element betroffen ist>"
     }
@@ -333,10 +332,18 @@ Der Standard-System-Prompt verlangt genau ein JSON-Objekt ohne weiteren Text:
 
 | Feld | Bedeutung |
 | --- | --- |
-| `impact` | `direct` = ein Schritt vom geänderten Element, `indirect` = über andere Elemente (stehen in `path`) |
-| `dependency` | `explicit` = über modellierte Beziehungen, `implicit` = ohne modellierte Beziehung (Text, Werte oder Zweck hängen vom geänderten Element ab). **Gemischter Pfad**: `explicit` nur, wenn jeder Schritt in `path` eine modellierte Beziehung ist; sobald ein Schritt keine hat, `implicit`. |
+| `class` | Begriffe und Definitionen wie im Bewertungsblatt der Studie (*Impact Analysis Test Plan*, Blatt *Instructions*, Abschnitt 5): `direct` = mit dem geänderten Element über **eine** Beziehung verbunden; `indirect` = nur über **zwei oder mehr** Beziehungen erreicht (Zwischenelemente in `path`); `semantic` = betroffen, aber keine Beziehung im Modell führt hin (nur Text oder Fachwissen). |
+| `path` | Weg vom geänderten Element zu diesem Element; danach richtet sich die Klasse |
 
-**Richtung**: Beziehungen werden in beide Richtungen verfolgt. Betroffen sind Elemente, die vom geänderten Element abhängen (z. B. daraus abgeleitete Anforderungen, Elemente mit *satisfy*, *verify*, *refine*), und Elemente, von denen das geänderte Element abhängt, sofern die Änderung sie berührt (z. B. eine Quellanforderung, die durch ihre abgeleiteten Anforderungen nicht mehr vollständig abgedeckt ist). Antworten mit älteren Fassungen des System-Prompts (ohne diese beiden Regeln) sind deshalb nicht direkt vergleichbar.
+**Beziehung** = im Modell modellierte Relation, auch Besitz (Containment). Eine Abhängigkeit, die nur im Text, in einem Wert oder im Fachwissen besteht, ist keine Beziehung. **Gemischter Pfad**: hat mindestens ein Schritt in `path` keine Beziehung, ist die Klasse `semantic`.
+
+**Containment**: Ein Element ist nicht schon deshalb betroffen, weil es denselben Besitzer hat wie das geänderte oder ein betroffenes Element; Besitz zählt nur, wo die Änderung den Besitzer bzw. das enthaltene Element tatsächlich erreicht. Ein genanntes Paket oder Subsystem deckt die Elemente darin nicht ab (wie Zählregel 4 im Bewertungsblatt).
+
+**Semantische Elemente**: Der Prompt verlangt ausdrücklich, Namen, Dokumentation, Anforderungstexte, Werte und Constraints zu lesen und Ingenieur- bzw. Fachwissen zu nutzen; genannt werden dürfen nur Elemente aus den Modelldaten.
+
+**Richtung**: Beziehungen werden in beide Richtungen verfolgt. Betroffen sind Elemente, die vom geänderten Element abhängen (z. B. daraus abgeleitete Anforderungen, Elemente mit *satisfy*, *verify*, *refine*), und Elemente, von denen das geänderte Element abhängt, sofern die Änderung sie berührt (z. B. eine Quellanforderung, die durch ihre abgeleiteten Anforderungen nicht mehr vollständig abgedeckt ist).
+
+**Ältere Fassungen** (bis 3.6.0) hatten statt `class` die Felder `impact` (`direct`/`indirect`) und `dependency` (`explicit`/`implicit`) und verlangten „nur Modelldaten“. Antworten damit sind nicht direkt vergleichbar (Prüfsumme des System-Prompts im Protokoll unterscheidet sie); das Fenster zeigt bei solchen Antworten weiter beide Felder an.
 
 **Prüfung der Antwort** (`ImpactResult`, SYS-REQ_US_15_03): Pflicht sind nur das Array `affected_elements` und je Eintrag ein nicht leeres `id`. Ergebnis im Log (`json_status`):
 
