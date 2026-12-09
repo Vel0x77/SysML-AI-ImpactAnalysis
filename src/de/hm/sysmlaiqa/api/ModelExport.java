@@ -104,6 +104,21 @@ public class ModelExport {
         return ex;
     }
 
+    /**
+     * SysML v2 direkt aus dem geöffneten Projekt (SysmlV2Extractor): Text wird im Export-Ordner gespeichert
+     * (Archiv, Show request) und wie die CATIA-Dateien gelesen.
+     * @param kind "full", "selection" oder "focus" (Teil des Dateinamens)
+     */
+    public static ModelExport fromSysmlText(String content, File outDir, String kind, String scopeDetail) throws IOException {
+        outDir.mkdirs();
+        File out = new File(outDir, "export_sysml2_" + kind + "_" + java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")) + ".sysml");
+        Files.writeString(out.toPath(), content, StandardCharsets.UTF_8);
+        ModelExport ex = new ModelExport(out, content, SysmlV2Reader.read(content));
+        ex.scopeDetail = scopeDetail;
+        return ex;
+    }
+
     private ModelExport(File jsonFile, String json, File file, String content, String format) {
         this.jsonFile = jsonFile;
         this.json = json;

@@ -222,19 +222,38 @@ SysML v2 hat für verify, refine, derive und trace keine eigenen Kurzschreibweis
 
 ## 5. Format SysML v2: Modell aus CATIA
 
-Für **SysML-v2-Projekte** in CATIA (*Format: SysML v2 model (CATIA export)*). Das Plugin schickt genau den Text, den CATIA selbst exportiert:
+Für **SysML-v2-Projekte** in CATIA (*Format: SysML v2 model (CATIA export)*). Zwei Wege:
 
-1. In CATIA: *File → Export To → SysML v2 Textual Notation* (im Plugin über **Export in CATIA…**), Namespaces und Ordner wählen, **Export**.
-2. Im Plugin: **Files…** → Ordner oder `.sysml`-Dateien wählen. **Resend model** liest dieselben Dateien neu.
+1. **Export model** (Standard): Das Plugin exportiert das geöffnete SysML-v2-Projekt selbst (`SysmlV2Extractor`), mit *Context* wie bei SysML v1:
+   - *Whole model*: das ganze Modell ohne Bibliotheken.
+   - *Selected packages / elements*: Pakete/Elemente aus dem Auswahlfenster (*Choose…*, `V2ElementPickerDialog`), jeweils mit allem, was sie enthalten.
+   - *Selected element + surroundings*: das markierte Element (*Take CATIA selection*) mit Umgebung, *Depth* wie bei v1.
+2. **Files…**: `.sysml`-Dateien lesen, die CATIA mit *File → Export To → SysML v2 Textual Notation* geschrieben hat (im Plugin über **Export in CATIA…**). Immer das ganze Modell; **Resend model** liest dieselben Dateien neu.
 
-**Warum kann man ein SysML-v2-Projekt nicht direkt mit „Ask AI“ schicken?**
+**Woher der Text kommt:** Das Plugin ruft CATIAs Textgenerator mit denselben Optionen wie *File → Export To* auf. Für *Whole model* ist der Text Byte für Byte gleich der exportierten Datei (geprüft am Field-Spray-Robot-Modell, 67 442 Zeichen). Der Generator liefert zu jedem Element seinen Textbereich; für die beiden anderen Umfänge bleiben nur die Bereiche der gesammelten Elemente. Ihre Besitzer bleiben als Rahmen stehen (Kopf- und Schlusszeile), damit die Verschachtelung gültig bleibt.
 
-- Der Plugin-Export (Abschnitt 3) liest das Modell über die SysML-v1/UML-Schnittstelle von CATIA: Blöcke, Part Properties, Stereotypen wie «Block» oder «Requirement», Abhängigkeiten. SysML-v2-Modelle sind in CATIA anders aufgebaut (`part def`, Usages, Features, Spezialisierung statt Stereotypen). Diese Elemente erkennt die v1-Vorlage nicht; der Export bleibt leer, und das Plugin weist auf dieses Format hin.
-- CATIA dokumentiert für SysML v2 keine Programmierschnittstelle, weder zum Auslesen des Modells noch zum Aufruf des Textexports (Stand 2026x). Dokumentiert ist nur der Export über das Menü.
-- Der Textexport von CATIA ist die offizielle, vollständige SysML-v2-Notation und wird unverändert übernommen. Der Preis ist ein Schritt mehr (*Export in CATIA…*, *Files…*).
-- Möglicher Ausbau: eine interne, undokumentierte Exportfunktion des SysML-v2-Plugins direkt aufrufen. Das könnte mit jedem CATIA-Update brechen und ist deshalb nicht umgesetzt.
+**Umgebung wie bei SysML v1:** Gesammelt wird nach denselben Regeln wie `sysml_partial_export.vm` (Abschnitt 3): Inhalt und Besitzer bis zur Beziehungstiefe, Nachbarn auf den Besitzer-Ebenen bis zur Nachbartiefe, Beziehungen je Elementart (Struktur: Part/Item/Attribute/Constraint Definition; Anforderungen: Requirement, Use Case, Verification Case; Verhalten: Action). Die SysML-v2-Konstrukte werden auf das abgebildet, was v1 sieht:
 
-**Aufbau des gesendeten Texts:** Die Dateien werden alphabetisch zusammengefügt. Bei mehreren Dateien beginnt jede mit `// ===== File: <Name> =====`. Zeilenenden werden vereinheitlicht, sonst bleibt der Text unverändert. Die Zusammenfassung liegt unter `exports\export_sysml2_<Zeit>.sysml` und im Archiv unter `archive\exports\<export_sha>.sysml`.
+| SysML v2 | zählt wie in v1 als |
+| --- | --- |
+| `satisfy`, `verify`, `allocate`, `dependency` | Dependency (in beide Richtungen) |
+| Spezialisierung (`:>` zwischen Definitionen) | Generalization |
+| Typisierung eines Features in einer Definition (`attribute m : Mass`) | property_type bzw. port_type (nur ausgehend) |
+| `connect`, `interface`, `flow`, `bind` in einer Definition | Connector, über die Enden (Ports, Attribute) |
+| `first … then …` in Actions | Aktivitätsfluss |
+| Transitionen, Zustandsautomaten | werden wie in v1 nicht verfolgt |
+
+Jedes gesammelte Element steht wie ein v1-Datensatz nur mit **eigenen Angaben** im Text: Kopfzeile, `doc`/Kommentare, Gleichungen (`language "…" /* … */`, v1: `constraint_equation`), eigene `satisfy`-Zeilen und Dependencies, deren Quelle gesammelt ist (v1: `outgoing_relations`). Enthaltene Elemente nur, wenn sie selbst gesammelt sind; das ausgewählte Element steht ganz da. Der Kommentar am Modell selbst (Autor, Datum) wird wie bei v1 nicht gesendet.
+
+Vergleich am Field-Spray-Robot-Modell, Element *Maximum Robot Mass*, Tiefe 2/1: v1 173 Elemente (davon 5 Tagged Values, die es in v2 nicht gibt), v2 168 benannte Elemente – dieselben Namen und Herkunft (Satisfy, Property-Typen, Connector-Enden). Text: v1 48 182 Zeichen JSON, v2 12 141 Zeichen.
+
+**Grenzen:**
+
+- Textgenerator und Textbereiche sind **keine dokumentierte CATIA-API** (eine Klasse hat einen verschleierten Namen). Mit einer neuen CATIA-Version kann der Export scheitern; das Plugin meldet das und verweist auf *Files…* (nur ganzes Modell).
+- Unbenannte Elemente werden nach ihrer Reihenfolge im Text gezählt (`<Besitzer>::<Schlüsselwort>_<n>`, Abschnitt 8). In einem Ausschnitt kann sich diese Zählung gegenüber dem ganzen Modell verschieben.
+- Abgeglichen mit v1 sind bisher Anforderungen, Part Definitions und Berechnungen; Actions und Use Cases noch nicht.
+
+**Aufbau des gesendeten Texts bei *Files…*:** Die Dateien werden alphabetisch zusammengefügt. Bei mehreren Dateien beginnt jede mit `// ===== File: <Name> =====`. Zeilenenden werden vereinheitlicht, sonst bleibt der Text unverändert. Die Zusammenfassung liegt unter `exports\export_sysml2_<Zeit>.sysml` und im Archiv unter `archive\exports\<export_sha>.sysml`.
 
 **Kennzahlen:** Das Plugin liest den Text mit einem einfachen Leser (`SysmlV2Reader`, kein vollständiger SysML-v2-Parser):
 
@@ -245,9 +264,7 @@ Für **SysML-v2-Projekte** in CATIA (*Format: SysML v2 model (CATIA export)*). D
 | ID-Check | Die KI nennt qualifizierte Namen (`[id:RobotSystem::Battery]`); bekannt sind alle qualifizierten Namen und ihre Endstücke (`Battery`) |
 | Schnellfragen | aus den gefundenen Elementen und Beziehungen |
 
-*Context* und *Depth* gelten nur für SysML v1. Den Umfang eines SysML-v2-Modells legt man im Export-Dialog von CATIA über die Namespaces fest.
-
-Logspalten: `export_format = sysml_v2_native`, `scope = SYSML_V2_FILES`, `export_scope_detail` = Dateinamen mit Änderungszeit.
+Logspalten: `export_format = sysml_v2_native`. `scope` wie bei v1 (`FULL_MODEL`, `SELECTION`, `FOCUS_NEIGHBOURHOOD`, dazu `relation_depth`/`neighbour_depth`); nach *Files…* `SYSML_V2_FILES`. `export_scope_detail` = Umfang mit Zeichenzahl des Ausschnitts bzw. Dateinamen mit Änderungszeit. Exportdatei: `exports\export_sysml2_<full|selection|focus>_<Zeit>.sysml`.
 
 ---
 

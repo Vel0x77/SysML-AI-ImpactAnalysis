@@ -209,7 +209,7 @@ In CATIA kann man SysML-v1- und SysML-v2-Modelle anlegen. Das Plugin kann beide 
 | Format | Für | Was gesendet wird |
 | --- | --- | --- |
 | **SysML v1 (JSON export)** | SysML-v1-Projekte | der Export des Plugins (JSON), Umfang über *Context* |
-| **SysML v2 model (CATIA export)** | **SysML-v2-Projekte** | genau der SysML-v2-Text, den CATIA selbst exportiert (`.sysml`-Dateien) |
+| **SysML v2 model (CATIA export)** | **SysML-v2-Projekte** | SysML-v2-Text, wie ihn CATIA exportiert, Umfang über *Context* |
 
 **Welche Sprache ist das?** Die **SysML v2 Textual Notation**, die offizielle Textsprache von SysML v2 (OMG). Das ganze Modell steht darin als Text, ähnlich wie Programmcode, in Dateien mit der Endung `.sysml`:
 
@@ -225,26 +225,31 @@ package Babyphone {
 }
 ```
 
-„CATIA export“ heißt: **CATIA schreibt diesen Text selbst**, das Plugin übersetzt nichts. Es liest die Dateien und schickt sie unverändert an die KI.
+„CATIA export“ heißt: **CATIAs eigener Textgenerator schreibt diesen Text**, das Plugin übersetzt nichts. Für das ganze Modell ist er derselbe wie bei *File → Export To → SysML v2 Textual Notation*.
 
 **Ein SysML-v2-Modell schicken:**
 
 1. In CATIA das SysML-v2-Projekt öffnen und das Plugin über **Ask AI → Ask AI…** öffnen.
 2. **Format** auf **SysML v2 model (CATIA export)** stellen.
-3. **Export in CATIA…** (B) klicken. Es öffnet sich der Export von CATIA (*File → Export To → SysML v2 Textual Notation*). Dort die Namespaces wählen, einen Ordner angeben und **Export** klicken.
-4. Im Plugin **Files…** (A) klicken und den Ordner oder die `.sysml`-Dateien wählen (oder **Export model**, um die zuletzt gewählten Dateien zu lesen). Mehrere Dateien werden zu einem Text zusammengefasst, jede beginnt mit `// ===== File: … =====`.
-5. Die Statuszeile zeigt **Model ready (SysML v2 from CATIA)** mit Deklarationen, Beziehungen und Tokens. Jetzt Fragen stellen wie gewohnt.
+3. **Context** wählen – wie bei SysML v1:
+   - **Whole model**: das ganze Modell.
+   - **Selected packages / elements**: im Auswahlfenster (öffnet sich beim Wählen, später über **Choose…**) Pakete oder Elemente markieren (Strg+Klick für mehrere). Im Containment Tree markierte Elemente sind vorausgewählt.
+   - **Selected element + surroundings**: ein Element im Containment Tree markieren, **Take CATIA selection** klicken, **Depth** einstellen.
+4. **Export model** klicken. Die Statuszeile zeigt **Model ready (SysML v2 from CATIA)** mit Deklarationen, Beziehungen und Tokens; die Meldung im Chat nennt den Umfang und wie viele Zeichen des ganzen Modells er enthält. Jetzt Fragen stellen wie gewohnt.
+
+**Alternative: Dateien aus CATIA.** **Export in CATIA…** (B) öffnet *File → Export To → SysML v2 Textual Notation*; dort Namespaces und Ordner wählen und **Export** klicken. Dann im Plugin **Files…** (A) und den Ordner oder die `.sysml`-Dateien wählen. Mehrere Dateien werden zu einem Text zusammengefasst, jede beginnt mit `// ===== File: … =====`. Dieser Weg liefert immer das ganze Modell.
 
 ![Format SysML v2 model (CATIA export) mit Files… (A) und Export in CATIA… (B)](docs/images/format-sysml2.png)
 
 Gut zu wissen:
 
-- Das Plugin merkt sich die gewählten Dateien. **Nach Änderungen am Modell** in CATIA erneut exportieren (gleicher Ordner) und **Resend model** klicken – das Plugin liest die Dateien dann neu. Sind die Dateien älter als eine Stunde, weist das Plugin darauf hin.
-- **Context** und **Depth** gelten nur für SysML-v1-Modelle und sind bei SysML v2 ausgegraut. Den Umfang wählt man bei SysML v2 im Export-Dialog von CATIA über die **Namespaces**.
+- **Nach Änderungen am Modell** **Resend model** klicken: das Plugin exportiert neu. Nach *Files…* liest es dieselben Dateien neu – vorher in CATIA erneut exportieren (gleicher Ordner). Sind die Dateien älter als eine Stunde, weist das Plugin darauf hin.
+- *Selected element + surroundings* sammelt nach denselben Regeln wie bei SysML v1, damit beide Formate vergleichbar sind (gleiche Tiefe → dieselben Elemente). Details: [`docs/EXPORTFORMATE.md`](docs/EXPORTFORMATE.md#5-format-sysml-v2-modell-aus-catia).
+- *Take CATIA selection* und *Use CATIA selection* lesen bei SysML v2 nur die Auswahl im **Containment Tree** (nicht in Diagrammen oder Tabellen).
+- Scheitert der direkte Export (z. B. nach einem CATIA-Update), meldet das Plugin das; dann den Weg über *Files…* nehmen.
 - **Cite element IDs** funktioniert auch bei SysML v2: Die KI nennt dann den qualifizierten Namen, z. B. `[id:RobotSystem::Battery]`, und das Plugin prüft, ob es ihn im Modell gibt.
 - Die Schnellfragen werden aus den Namen im SysML-v2-Text erzeugt.
 - Exportiert man in einem SysML-v2-Projekt mit Format *SysML v1*, findet der Export keine SysML-v1-Elemente. Das Plugin weist dann auf das Format *SysML v2 model (CATIA export)* hin.
-- Warum über den Export von CATIA? CATIA hat für SysML v2 keine dokumentierte Programmierschnittstelle zum Auslesen. Der eigene Export von CATIA liefert die offizielle SysML-v2-Notation unverändert.
 
 ![Das Fenster mit einem SysML-v2-Modell aus CATIA](docs/images/window-sysml2.png)
 
@@ -514,8 +519,8 @@ Keine Internetverbindung, oder das Netz (Firma, Hochschule, VPN) blockiert `gene
 **„The export contains no SysML v1 elements“.**
 Das Projekt ist vermutlich ein SysML-v2-Projekt. *Format* auf *SysML v2 model (CATIA export)* stellen (siehe [Abschnitt 4](#4-umfang-und-format-wählen)).
 
-**Warum kann ich ein SysML-v2-Modell nicht einfach öffnen und „Ask AI“ klicken?**
-Der Export des Plugins liest das Modell über die SysML-v1-Schnittstelle von CATIA und erkennt SysML-v2-Elemente nicht. Für SysML v2 dokumentiert CATIA keine Programmierschnittstelle, nur den Export über das Menü. Deshalb der Weg über *Export in CATIA…* und *Files…*. Ausführlich: [`docs/EXPORTFORMATE.md`](docs/EXPORTFORMATE.md#5-format-sysml-v2-modell-aus-catia).
+**„Could not export the SysML v2 project“.**
+Der direkte SysML-v2-Export nutzt CATIAs Textgenerator, der nicht offiziell dokumentiert ist; nach einem CATIA-Update kann er sich geändert haben. Dann über *Export in CATIA…* und *Files…* das ganze Modell schicken und den Fehlertext an das Team melden. Ausführlich: [`docs/EXPORTFORMATE.md`](docs/EXPORTFORMATE.md#5-format-sysml-v2-modell-aus-catia).
 
 **Bei SysML v2 kommt „Export in CATIA…“ nur mit einem Hinweis.**
 Das Plugin hat den Menüpunkt von CATIA nicht gefunden (z. B. weil das Projekt kein SysML-v2-Projekt ist oder das SysML-v2-Plugin fehlt). Dann in CATIA selbst *File → Export To → SysML v2 Textual Notation* wählen.

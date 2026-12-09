@@ -42,6 +42,7 @@ import de.hm.sysmlaiqa.api.QuickQuestions;
 import de.hm.sysmlaiqa.api.TestSuite;
 import de.hm.sysmlaiqa.core.SysmlAiQaPlugin;
 import de.hm.sysmlaiqa.data_extraction.DataExtractionService;
+import de.hm.sysmlaiqa.data_extraction.SysmlV2Extractor;
 
 import javax.swing.*;
 import javax.swing.border.TitledBorder;
@@ -134,6 +135,11 @@ public class ExplanationDialog extends JFrame {
     private JPanel v2Panel;                    // nur bei "SysML v2 model (CATIA export)": Files… / Export in CATIA…
     private Object lastFormat = FORMAT_V1_LABEL;
     private List<Element> selectedRoots = new ArrayList<>();
+    // SysML-v2-Projekt (Format "SysML v2 model"): eigene Auswahl, denn v2-Elemente sind keine UML-Elemente
+    private Object focusV2;                       // ausgewähltes SysML-v2-Element (darf null sein)
+    private List<Object> selectedV2Roots = new ArrayList<>();
+    private Object scenarioV2;                    // als Änderungsszenario übernommenes SysML-v2-Element
+    private boolean v2FromFiles;                  // aktueller v2-Export stammt aus Dateien (File → Export To)
     private Object lastScope = SCOPE_FULL;     // Umfang des letzten erfolgreichen Exports
     private Object lastScopeChoice = SCOPE_FULL; // zuletzt gewählter (gültiger) Eintrag im Context-Feld
 
@@ -495,6 +501,11 @@ public class ExplanationDialog extends JFrame {
     }
 
     private String focusText() {
+        if (isNativeFormat()) {
+            return focusV2 == null
+                    ? "No element selected. To ask about one element: select it in the containment tree and click 'Take CATIA selection'."
+                    : "Selected element: " + getFocusName() + " [" + SysmlV2Extractor.type(focusV2) + "]";
+        }
         return focusElement == null
                 ? "No element selected. To ask about one element: select it in CATIA and click 'Take CATIA selection'."
                 : "Selected element: " + getFocusName() + " [" + focusElement.getHumanType() + "]";
@@ -538,7 +549,7 @@ public class ExplanationDialog extends JFrame {
         scopeBox.setRenderer(new DefaultListCellRenderer() {
             @Override
             public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean selected, boolean focus) {
-                boolean unavailable = SCOPE_FOCUS.equals(value) && focusElement == null;
+                boolean unavailable = SCOPE_FOCUS.equals(value) && !hasFocusElement();
                 super.getListCellRendererComponent(list, value, index, selected && !unavailable, focus && !unavailable);
                 if (unavailable) {
                     setForeground(UIManager.getColor("Label.disabledForeground") != null
@@ -585,8 +596,9 @@ public class ExplanationDialog extends JFrame {
         formatBox = new JComboBox<>(new String[]{FORMAT_V1_LABEL, FORMAT_NATIVE_LABEL});
         formatBox.setToolTipText("<html>Which model is sent and how.<br>"
                 + "<b>SysML v1 (JSON export)</b>: a SysML v1 model, exported by the plugin.<br>"
-                + "<b>SysML v2 model (CATIA export)</b>: a SysML v2 project – the .sysml files CATIA exports<br>"
-                + "(File → Export To → SysML v2 Textual Notation). Each format has its own system prompt.</html>");
+                + "<b>SysML v2 model (CATIA export)</b>: a SysML v2 project in SysML v2 textual notation, exported by the plugin<br>"
+                + "(same text as File → Export To → SysML v2 Textual Notation) or read from such files (Files…).<br>"
+                + "Each format has its own system prompt.</html>");
         relationDepthSpinner = new JSpinner(new SpinnerNumberModel(DataExtractionService.DEFAULT_RELATION_DEPTH, 0, 10, 1));
         relationDepthSpinner.setToolTipText("How many relation steps from the selected element are followed (e.g. satisfy → block → its parts).");
         siblingDepthSpinner = new JSpinner(new SpinnerNumberModel(DataExtractionService.DEFAULT_SIBLING_DEPTH, 0, 5, 1));
@@ -597,7 +609,8 @@ public class ExplanationDialog extends JFrame {
         depthPanel.add(new JLabel("neighbours"));
         depthPanel.add(siblingDepthSpinner);
         JButton v2FilesBtn = new JButton("Files…");
-        v2FilesBtn.setToolTipText("Choose the .sysml files (or the folder) that CATIA exported from your SysML v2 project.");
+        v2FilesBtn.setToolTipText("<html>Instead of exporting from the open project: read the .sysml files (or their folder) that<br>"
+                + "CATIA exported with File → Export To → SysML v2 Textual Notation (always the whole model).</html>");
         v2FilesBtn.addActionListener(e -> {
             if (!busy) loadSysmlV2(true);
         });
@@ -672,12 +685,12 @@ public class ExplanationDialog extends JFrame {
         exportBtn = new JButton("Export model");
         exportBtn.setToolTipText("<html>Exports the chosen context from CATIA. Click again after changes in CATIA or after changing<br>"
                 + "the context; the model is uploaded again with the next question.<br>"
-                + "SysML v2 model: reads the .sysml files again – export them in CATIA first.</html>");
+                + "SysML v2 model: exports the open SysML v2 project; after Files… it reads the files again.</html>");
         exportBtn.setFont(exportBtn.getFont().deriveFont(Font.BOLD));
         exportBtn.addActionListener(e -> {
             if (busy) return;
             afterExport = null;   // manueller Export startet keinen vorgemerkten Testlauf
-            if (isSelectionScope() && selectedRoots.isEmpty() && !isNativeFormat() && !chooseSelection()) return;
+            if (isSelectionScope() && !hasSelection() && !chooseSelection()) return;
             runExport();
         });
         JButton requestBtn = new JButton("Show request…");
@@ -704,14 +717,14 @@ public class ExplanationDialog extends JFrame {
 
         scopeBox.addActionListener(e -> {
             if (loading || busy) return;
-            if (isFocusScope() && focusElement == null) {   // grauer Eintrag: nicht wählbar
+            if (isFocusScope() && !hasFocusElement()) {   // grauer Eintrag: nicht wählbar
                 loading = true;
                 scopeBox.setSelectedItem(lastScopeChoice);
                 loading = false;
                 addMessage("System", "No element selected. Select an element in CATIA and click <b>Take CATIA selection</b>.");
                 return;
             }
-            if (isSelectionScope() && selectedRoots.isEmpty() && !chooseSelection()) {
+            if (isSelectionScope() && !hasSelection() && !chooseSelection()) {
                 return; // Auswahl abgebrochen: chooseSelection hat den alten Umfang wiederhergestellt
             }
             lastScopeChoice = scopeBox.getSelectedItem();
@@ -918,6 +931,17 @@ public class ExplanationDialog extends JFrame {
     }
 
     private void useSelectionForScenario() {
+        if (isNativeFormat() || (export != null && export.isNative())) {
+            List<Object> sel = SysmlV2Extractor.treeSelection(Application.getInstance().getProject());
+            if (!sel.isEmpty()) {
+                scenarioElement = null;
+                scenarioV2 = sel.get(0);
+                scenarioAutoId = v2Id(scenarioV2);
+                scenarioIdField.setText(scenarioAutoId);
+                scenarioIdField.setCaretPosition(0);
+                return;
+            }
+        }
         Element el = null;
         try {
             el = ShowExplanationAction.currentSelection();
@@ -934,6 +958,7 @@ public class ExplanationDialog extends JFrame {
 
     private void setScenarioElement(Element el) {
         scenarioElement = el;
+        scenarioV2 = null;
         scenarioAutoId = scenarioIdFor(el);
         scenarioIdField.setText(scenarioAutoId);
         scenarioIdField.setCaretPosition(0);
@@ -964,6 +989,9 @@ public class ExplanationDialog extends JFrame {
 
     /** {Name, Typ} zur Kennung: vom übernommenen CATIA-Element, sonst aus dem Export (leer, wenn unbekannt). */
     private String[] scenarioNameType(String id) {
+        if (scenarioV2 != null && id.equals(v2Id(scenarioV2))) {
+            return new String[]{SysmlV2Extractor.name(scenarioV2), SysmlV2Extractor.type(scenarioV2)};
+        }
         if (scenarioElement != null && id.equals(scenarioIdFor(scenarioElement))) {
             String n = scenarioElement instanceof NamedElement ? ((NamedElement) scenarioElement).getName() : "";
             return new String[]{n == null ? "" : n.trim(), scenarioElement.getHumanType()};
@@ -1142,14 +1170,15 @@ public class ExplanationDialog extends JFrame {
             quickPanel.add(new JLabel("No model data yet."), BorderLayout.CENTER);
         } else {
             JPanel grid = new JPanel(new GridLayout(0, 2, 4, 4));
-            String focusId = focusElement == null ? null : focusElement.getID();
+            boolean nativeV2 = isNativeFormat();
+            String focusId = nativeV2 ? (focusV2 == null ? null : v2Id(focusV2)) : focusElement == null ? null : focusElement.getID();
             // Element-Fragen, wenn nur die Umgebung eines Elements exportiert ist; sonst Fragen zum ganzen Modell
-            boolean elementQuestions = focusElement != null && isFocusScope();
+            boolean elementQuestions = hasFocusElement() && isFocusScope();
             ((javax.swing.border.TitledBorder) quickPanel.getBorder()).setTitle(elementQuestions
                     ? "Quick questions about " + getFocusName() + " (click to insert, then edit and send)"
                     : "Quick questions about the whole model (click to insert, then edit and send)");
-            String focusName = focusElement == null ? null : getFocusName();
-            String focusType = focusElement == null ? null : focusElement.getHumanType();
+            String focusName = !hasFocusElement() ? null : getFocusName();
+            String focusType = !hasFocusElement() ? null : nativeV2 ? SysmlV2Extractor.type(focusV2) : focusElement.getHumanType();
             if (elementQuestions) {
                 boolean found = QuickQuestions.findFocus(idx, focusId, focusName) != null;
                 logInfo("Quick questions for element '" + focusName + "' – found in export: " + (found ? "yes" : "no")
@@ -1263,7 +1292,15 @@ public class ExplanationDialog extends JFrame {
         cacheModelBox.setSelected(prefs.getBoolean(SysmlAiQaPlugin.CACHE_MODEL_PREF, true));
         formatBox.setSelectedItem(formatLabel(prefs.get(SysmlAiQaPlugin.FORMAT_PREF, ModelExport.FORMAT_V1)));
         lastFormat = formatBox.getSelectedItem();
-        mentionFocusBox.setSelected(focusElement != null && prefs.getBoolean(SysmlAiQaPlugin.MENTION_FOCUS_PREF, true));
+        if (isNativeFormat()) {
+            // SysML v2: das im Containment Tree markierte Element ist das ausgewählte Element (wie der Rechtsklick bei v1)
+            List<Object> sel = SysmlV2Extractor.treeSelection(Application.getInstance().getProject());
+            if (!sel.isEmpty()) focusV2 = sel.get(0);
+            scopeBox.setSelectedItem(SCOPE_FOCUS.equals(scope) && hasFocusElement() ? SCOPE_FOCUS : SCOPE_FULL);
+            lastScopeChoice = scopeBox.getSelectedItem();
+            focusLabel.setText(focusText());
+        }
+        mentionFocusBox.setSelected(hasFocusElement() && prefs.getBoolean(SysmlAiQaPlugin.MENTION_FOCUS_PREF, true));
         relationDepthSpinner.setValue(clamp(prefs.getInt(SysmlAiQaPlugin.RELATION_DEPTH_PREF, DataExtractionService.DEFAULT_RELATION_DEPTH), 0, 10));
         siblingDepthSpinner.setValue(clamp(prefs.getInt(SysmlAiQaPlugin.SIBLING_DEPTH_PREF, DataExtractionService.DEFAULT_SIBLING_DEPTH), 0, 5));
         loading = false;
@@ -1288,7 +1325,7 @@ public class ExplanationDialog extends JFrame {
         }
         prefs.put(SysmlAiQaPlugin.FORMAT_PREF, currentFormat());
         prefs.put(SysmlAiQaPlugin.SCOPE_PREF, String.valueOf(scopeBox.getSelectedItem()));
-        if (focusElement != null) prefs.putBoolean(SysmlAiQaPlugin.MENTION_FOCUS_PREF, mentionFocusBox.isSelected());
+        if (hasFocusElement()) prefs.putBoolean(SysmlAiQaPlugin.MENTION_FOCUS_PREF, mentionFocusBox.isSelected());
         prefs.putInt(SysmlAiQaPlugin.RELATION_DEPTH_PREF, ((Number) relationDepthSpinner.getValue()).intValue());
         prefs.putInt(SysmlAiQaPlugin.SIBLING_DEPTH_PREF, ((Number) siblingDepthSpinner.getValue()).intValue());
         prefs.put(modelPrefKey(), currentModel());
@@ -1386,7 +1423,7 @@ public class ExplanationDialog extends JFrame {
         s.cacheModel = cacheModelBox.isSelected() && isGemini();   // Ollama und OpenRouter haben keinen Upload-Cache
         String th = thinkingBox.isEnabled() ? (String) thinkingBox.getSelectedItem() : null;
         s.thinkingLevel = th == null || th.startsWith("Model") ? "default" : th.toLowerCase();
-        s.scope = export != null && export.isNative() ? "SYSML_V2_FILES"
+        s.scope = export != null && export.isNative() && v2FromFiles ? "SYSML_V2_FILES"
                 : isFocusScope() ? "FOCUS_NEIGHBOURHOOD" : isSelectionScope() ? "SELECTION" : "FULL_MODEL";
         s.format = export != null ? export.format : currentFormat();
         s.mentionFocus = !isImpactTask() && currentFocusInfo() != null;
@@ -1420,7 +1457,151 @@ public class ExplanationDialog extends JFrame {
     }
 
     private boolean isNativeFormat() {
-        return FORMAT_NATIVE_LABEL.equals(formatBox.getSelectedItem());
+        return formatBox != null && FORMAT_NATIVE_LABEL.equals(formatBox.getSelectedItem());
+    }
+
+    /** Ist für das gewählte Format ein Element für "Selected element + surroundings" übernommen? */
+    private boolean hasFocusElement() {
+        return isNativeFormat() ? focusV2 != null : focusElement != null;
+    }
+
+    /** Sind für das gewählte Format Pakete/Elemente für "Selected packages / elements" gewählt? */
+    private boolean hasSelection() {
+        return isNativeFormat() ? !selectedV2Roots.isEmpty() : !selectedRoots.isEmpty();
+    }
+
+    /** Kennung eines SysML-v2-Elements in der Form des Exports (qualifizierter Name, wie ihn die KI nennt). */
+    private String v2Id(Object el) {
+        String q = SysmlV2Extractor.plainQualifiedName(el);   // ohne '…', wie SysmlV2Reader die Namen liest
+        if (export != null && export.isNative()) {
+            for (String cand = q; ; ) {
+                if (export.knownIds.contains(cand)) return cand;
+                int i = cand.indexOf("::");
+                if (i < 0) break;
+                cand = cand.substring(i + 2);
+            }
+        }
+        return q;
+    }
+
+    /** SysML v2: Pakete/Elemente für "Selected packages / elements" wählen (Auswahlfenster wie bei v1). */
+    private boolean chooseV2Selection() {
+        Project project = Application.getInstance().getProject();
+        List<Object> pre = new ArrayList<>(selectedV2Roots);
+        if (pre.isEmpty()) pre.addAll(SysmlV2Extractor.treeSelection(project));
+        Object hint = !pre.isEmpty() ? pre.get(0) : focusV2;
+        Object root = SysmlV2Extractor.modelRoot(project, hint);
+        List<Object> chosen = root == null ? null : V2ElementPickerDialog.choose(this, root, pre);
+        if (root == null) {
+            addMessage("System", "No SysML v2 model found. Open a SysML v2 project, click any element in the containment tree "
+                    + "and try again.");
+        }
+        if (chosen == null || chosen.isEmpty()) {
+            if (selectedV2Roots.isEmpty() && isSelectionScope()) {
+                loading = true;
+                scopeBox.setSelectedItem(lastScopeChoice);   // Abbruch: vorherigen Umfang wiederherstellen
+                loading = false;
+                updateControls();
+            }
+            return false;
+        }
+        selectedV2Roots = SysmlV2Extractor.topLevel(chosen);
+        if (!isSelectionScope()) {
+            loading = true;
+            scopeBox.setSelectedItem(SCOPE_SELECTION);
+            loading = false;
+        }
+        lastScopeChoice = SCOPE_SELECTION;
+        saveSettings();
+        updateControls();
+        addMessage("System", "Selected: <b>" + escapeHtml(selectionLabel()) + "</b>. Click <b>Export model</b> to export them.");
+        return true;
+    }
+
+    /** SysML v2: das im Containment Tree markierte Element für "Selected element + surroundings" übernehmen. */
+    private void useCurrentV2Selection() {
+        List<Object> sel = SysmlV2Extractor.treeSelection(Application.getInstance().getProject());
+        if (sel.isEmpty()) {
+            addMessage("System", "No SysML v2 element selected. Click an element in the <b>containment tree</b>, "
+                    + "then click <b>Take CATIA selection</b> again.");
+            return;
+        }
+        focusV2 = sel.get(0);
+        focusLabel.setText(focusText());
+        updateMentionFocusBox();
+        mentionFocusBox.setSelected(prefs.getBoolean(SysmlAiQaPlugin.MENTION_FOCUS_PREF, true));
+        loading = true;
+        scopeBox.setSelectedItem(SCOPE_FOCUS);
+        loading = false;
+        lastScopeChoice = SCOPE_FOCUS;
+        scopeBox.repaint();
+        saveSettings();
+        updateControls();
+        addMessage("System", "Selected element: <b>" + escapeHtml(getFocusName()) + "</b>. Click <b>Export model</b> to export it with its surroundings.");
+    }
+
+    /** SysML v2: Export direkt aus dem geöffneten Projekt (ganzes Modell, Auswahl oder Element + Umgebung). */
+    private void runV2Export() {
+        final DataExtractionService.Scope scope = isFocusScope() && focusV2 != null ? DataExtractionService.Scope.FOCUS_NEIGHBOURHOOD
+                : isSelectionScope() && !selectedV2Roots.isEmpty() ? DataExtractionService.Scope.SELECTION
+                : DataExtractionService.Scope.FULL_MODEL;
+        final List<Object> roots = new ArrayList<>(selectedV2Roots);
+        final Object focus = focusV2;
+        final int relDepth = ((Number) relationDepthSpinner.getValue()).intValue();
+        final int sibDepth = ((Number) siblingDepthSpinner.getValue()).intValue();
+        final Object scopeItem = scopeBox.getSelectedItem();
+        final String key;
+        if (scope == DataExtractionService.Scope.FULL_MODEL) key = "v2full";
+        else { v2FromFiles = false; key = exportKey(); }
+        final Project project = Application.getInstance().getProject();
+        final String what = scope == DataExtractionService.Scope.FULL_MODEL ? "the whole SysML v2 model"
+                : scope == DataExtractionService.Scope.SELECTION ? selectionLabel()
+                : "the surroundings of " + getFocusName() + " (relations " + relDepth + ", neighbours " + sibDepth + ")";
+        busy = true;
+        updateControls();
+        exportStatusLabel.setText("Exporting " + what + " …");
+        addMessage("System", "Exporting " + escapeHtml(what) + " from the open SysML v2 project …");
+        new SwingWorker<ModelExport, Void>() {
+            @Override
+            protected ModelExport doInBackground() throws Exception {
+                SysmlV2Extractor.Result r = SysmlV2Extractor.export(project, scope, null, roots, focus, relDepth, sibDepth);
+                String kind = scope == DataExtractionService.Scope.FULL_MODEL ? "full"
+                        : scope == DataExtractionService.Scope.SELECTION ? "selection" : "focus";
+                String detail = r.detail + (scope == DataExtractionService.Scope.FULL_MODEL ? ""
+                        : String.format(" · %,d of %,d characters of the whole model", r.text.length(), r.wholeModelChars));
+                return ModelExport.fromSysmlText(r.text, DataExtractionService.getExportDirectory(), kind, detail);
+            }
+
+            @Override
+            protected void done() {
+                busy = false;
+                try {
+                    ModelExport ex = get();
+                    baseExport = null;
+                    v2FromFiles = false;
+                    exportedKey = key;
+                    lastScope = scopeItem;
+                    lastFormat = FORMAT_NATIVE_LABEL;
+                    modelIndex = ex.index;
+                    refreshQuickQuestions();
+                    applyExport(ex, true);
+                    if (ex.content.isBlank()) {
+                        addMessage("System", "⚠ The export is empty. Check the selection, or use <b>Files…</b> with "
+                                + "File → Export To → SysML v2 Textual Notation.");
+                    }
+                } catch (Exception e) {
+                    Throwable cause = e.getCause() != null ? e.getCause() : e;
+                    if (cause instanceof java.lang.reflect.InvocationTargetException && cause.getCause() != null) cause = cause.getCause();
+                    exportStatusLabel.setText("Export failed.");
+                    addMessage("System", "⚠ Could not export the SysML v2 project: " + escapeHtml(String.valueOf(cause))
+                            + "<br>Alternative: export it in CATIA (<b>Export in CATIA…</b>) and read the files with <b>Files…</b> "
+                            + "(whole model only).");
+                    cause.printStackTrace();
+                }
+                updateControls();
+                bringToFront(true);
+            }
+        }.execute();
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -1482,7 +1663,14 @@ public class ExplanationDialog extends JFrame {
                 try {
                     ModelExport ex = get();
                     baseExport = null;
-                    exportedKey = "native";
+                    v2FromFiles = true;
+                    if (!SCOPE_FULL.equals(scopeBox.getSelectedItem())) {   // Dateien = ganzes Modell
+                        loading = true;
+                        scopeBox.setSelectedItem(SCOPE_FULL);
+                        loading = false;
+                        lastScopeChoice = SCOPE_FULL;
+                    }
+                    exportedKey = exportKey();
                     lastFormat = FORMAT_NATIVE_LABEL;
                     modelIndex = ex.index;
                     refreshQuickQuestions();
@@ -1554,6 +1742,7 @@ public class ExplanationDialog extends JFrame {
      */
     private boolean chooseSelection() {
         if (busy) return false;
+        if (isNativeFormat()) return chooseV2Selection();
         Project project = Application.getInstance().getProject();
         List<Element> pre = new ArrayList<>(selectedRoots);
         if (pre.isEmpty()) pre.addAll(treeSelection());
@@ -1582,6 +1771,10 @@ public class ExplanationDialog extends JFrame {
     /** "Take CATIA selection": das in CATIA ausgewählte Element übernehmen und den Context darauf stellen. */
     private void useCurrentSelection() {
         if (busy) return;
+        if (isNativeFormat()) {
+            useCurrentV2Selection();
+            return;
+        }
         Element el = null;
         try {
             el = ShowExplanationAction.currentSelection();
@@ -1608,11 +1801,11 @@ public class ExplanationDialog extends JFrame {
     }
 
     private void updateMentionFocusBox() {
-        mentionFocusBox.setToolTipText(focusElement == null ? "No element selected."
+        mentionFocusBox.setToolTipText(!hasFocusElement() ? "No element selected."
                 : "<html>On: the first question of a chat starts with<br><tt># Currently selected element<br>"
                 + escapeHtml(buildFocusText()) + "</tt><br>Off: nothing about the selection is sent. See 'Show request…'.</html>");
-        mentionFocusBox.setEnabled(focusElement != null);
-        if (focusElement == null) mentionFocusBox.setSelected(false);
+        mentionFocusBox.setEnabled(hasFocusElement());
+        if (!hasFocusElement()) mentionFocusBox.setSelected(false);
     }
 
     /**
@@ -1620,7 +1813,16 @@ public class ExplanationDialog extends JFrame {
      * muss neu exportiert werden, bevor gefragt wird (sonst passt das Protokoll nicht zum gesendeten Modell).
      */
     private String exportKey() {
-        if (isNativeFormat()) return "native";
+        if (isNativeFormat()) {
+            if (isFocusScope()) return "v2focus|" + (focusV2 == null ? "" : SysmlV2Extractor.qualifiedName(focusV2)) + "|"
+                    + relationDepthSpinner.getValue() + "|" + siblingDepthSpinner.getValue();
+            if (isSelectionScope()) {
+                StringBuilder sb = new StringBuilder("v2selection");
+                for (Object e : selectedV2Roots) sb.append('|').append(SysmlV2Extractor.qualifiedName(e));
+                return sb.toString();
+            }
+            return v2FromFiles ? "native-files" : "v2full";
+        }
         if (isFocusScope()) return "focus|" + (focusElement == null ? "" : focusElement.getID()) + "|"
                 + relationDepthSpinner.getValue() + "|" + siblingDepthSpinner.getValue();
         if (isSelectionScope()) {
@@ -1656,6 +1858,14 @@ public class ExplanationDialog extends JFrame {
 
     private String selectionLabel() {
         StringBuilder sb = new StringBuilder();
+        if (isNativeFormat()) {
+            for (Object e : selectedV2Roots) {
+                if (sb.length() > 0) sb.append(", ");
+                String n = SysmlV2Extractor.name(e);
+                sb.append(n.isEmpty() ? SysmlV2Extractor.type(e) : n);
+            }
+            return selectedV2Roots.size() + " selected: " + sb;
+        }
         for (Element e : selectedRoots) {
             if (sb.length() > 0) sb.append(", ");
             String n = e instanceof NamedElement ? ((NamedElement) e).getName() : null;
@@ -1724,8 +1934,10 @@ public class ExplanationDialog extends JFrame {
     // ═══════════════════════════════════════════════════════════════════════
 
     private void runExport() {
-        if (isNativeFormat()) {          // SysML-v2-Modell: Dateien aus dem CATIA-Export neu lesen
-            loadSysmlV2(false);
+        if (isNativeFormat()) {
+            // Ganzes Modell aus Dateien geladen: dieselben Dateien neu lesen; sonst direkt aus dem geöffneten Projekt
+            if (v2FromFiles && !isFocusScope() && !isSelectionScope() && export != null && export.isNative()) loadSysmlV2(false);
+            else runV2Export();
             return;
         }
         final DataExtractionService.Scope scope = isFocusScope() ? DataExtractionService.Scope.FOCUS_NEIGHBOURHOOD
@@ -1813,9 +2025,21 @@ public class ExplanationDialog extends JFrame {
             refreshQuickQuestions();
             exportStatusLabel.setForeground(Color.DARK_GRAY);
             exportStatusLabel.setText("Not exported yet – click 'Export model'.");
+            // Gewählter Context muss im neuen Format verfügbar sein, sonst ganzes Modell
+            if ((isFocusScope() && !hasFocusElement()) || (isSelectionScope() && !hasSelection())) {
+                loading = true;
+                scopeBox.setSelectedItem(SCOPE_FULL);
+                loading = false;
+                lastScopeChoice = SCOPE_FULL;
+            }
+            focusLabel.setText(focusText());
+            updateMentionFocusBox();
             if (isNativeFormat()) {
-                addMessage("System", "Format: SysML v2 model. Export the project in CATIA (<b>Export in CATIA…</b>), then click "
-                        + "<b>Files…</b> to choose the .sysml files, or <b>Export model</b> to read the files chosen last time.");
+                v2FromFiles = false;
+                addMessage("System", "Format: SysML v2 model. <b>Export model</b> exports the open SysML v2 project "
+                        + "(whole model, selected packages or element + surroundings). For the selection, select elements in the "
+                        + "containment tree and click <b>Choose…</b> or <b>Take CATIA selection</b>. "
+                        + "<b>Files…</b> instead reads .sysml files exported with File → Export To.");
             } else if (had) {
                 addMessage("System", "Format changed. Click <b>Export model</b> to export the model from CATIA.");
             }
@@ -1855,6 +2079,10 @@ public class ExplanationDialog extends JFrame {
         // Neuer Export (evtl. anderes Format): Kennung des übernommenen Elements in der Form dieses Exports,
         // sofern der Nutzer sie nicht von Hand geändert hat
         if (scenarioElement != null && scenarioIdField.getText().equals(scenarioAutoId)) setScenarioElement(scenarioElement);
+        if (scenarioV2 != null && scenarioIdField.getText().equals(scenarioAutoId)) {
+            scenarioAutoId = v2Id(scenarioV2);
+            scenarioIdField.setText(scenarioAutoId);
+        }
         updateScenarioInfo();
         svc().resetConversation();     // neue Modelldaten -> neuer Chat
         svc().discardUploadedModel();  // alter Upload ungültig -> nächste Frage lädt neu hoch
@@ -2083,7 +2311,7 @@ public class ExplanationDialog extends JFrame {
                     why + "\nExport now (" + what + ", " + formatBox.getSelectedItem() + ") and then choose the test cases?",
                     "Run test suite", JOptionPane.YES_NO_OPTION, JOptionPane.QUESTION_MESSAGE);
             if (go != JOptionPane.YES_OPTION) return;
-            if (isSelectionScope() && selectedRoots.isEmpty() && !isNativeFormat() && !chooseSelection()) return;
+            if (isSelectionScope() && !hasSelection() && !chooseSelection()) return;
             afterExport = this::startTestSuite;
             runExport();
             return;
@@ -2431,7 +2659,7 @@ public class ExplanationDialog extends JFrame {
                     + "of every element it mentions. The plugin then checks whether these ids exist in the model.");
         }
         if (mentionFocusBox != null && impact) mentionFocusBox.setEnabled(false);
-        else if (mentionFocusBox != null) mentionFocusBox.setEnabled(focusElement != null && !busy);
+        else if (mentionFocusBox != null) mentionFocusBox.setEnabled(hasFocusElement() && !busy);
         boolean gemini = isGemini();
         if (fallbackBox != null) fallbackBox.setEnabled(gemini && !busy);
         if (cacheModelBox != null) cacheModelBox.setEnabled(gemini && !busy);
@@ -2449,19 +2677,19 @@ public class ExplanationDialog extends JFrame {
         }
         if (formatBox != null) formatBox.setEnabled(!busy);
         boolean nativeV2 = formatBox != null && isNativeFormat();
-        if (scopeBox != null) scopeBox.setEnabled(!busy && !nativeV2);
+        if (scopeBox != null) scopeBox.setEnabled(!busy);
         if (v2Panel != null) {
-            v2Panel.setVisible(nativeV2);
+            v2Panel.setVisible(nativeV2 && !isFocusScope() && !isSelectionScope());   // Dateien = immer ganzes Modell
             for (Component comp : v2Panel.getComponents()) comp.setEnabled(!busy);
         }
         if (chooseBtn != null) {
             chooseBtn.setEnabled(!busy);
-            chooseBtn.setVisible(isSelectionScope() && !nativeV2);
+            chooseBtn.setVisible(isSelectionScope());
         }
         if (depthPanel != null) {
             boolean focus = isFocusScope();
             for (Component comp : depthPanel.getComponents()) comp.setEnabled(focus && !busy);
-            depthPanel.setVisible(focus && !nativeV2);
+            depthPanel.setVisible(focus);
         }
         if (!busy) showLiveStatus("");
         if (suiteRunning) {
@@ -2471,8 +2699,8 @@ public class ExplanationDialog extends JFrame {
             suiteBtn.setText("Run test suite…");
             suiteBtn.setEnabled(!busy);   // ohne Export bietet der Knopf an, zuerst zu exportieren
         }
-        scopeBox.setEnabled(!busy && !nativeV2);
-        if (useSelectionBtn != null) useSelectionBtn.setEnabled(!busy && !nativeV2);
+        scopeBox.setEnabled(!busy);
+        if (useSelectionBtn != null) useSelectionBtn.setEnabled(!busy);
         if (exportBtn != null) {
             exportBtn.setEnabled(!busy);
             exportBtn.setText(export == null || exportOutdated() ? "Export model" : "Resend model");
@@ -2489,7 +2717,10 @@ public class ExplanationDialog extends JFrame {
 
     private void insertQuickQuestion(String template) {
         String text = template;
-        if (focusElement != null) {
+        if (isNativeFormat() && focusV2 != null) {
+            text = text.replace("<element>", getFocusName());
+            if (SysmlV2Extractor.type(focusV2).contains("Requirement")) text = text.replace("<requirement>", getFocusName());
+        } else if (!isNativeFormat() && focusElement != null) {
             text = text.replace("<element>", getFocusName());
             if (focusElement.getHumanType() != null && focusElement.getHumanType().contains("Requirement")) {
                 text = text.replace("<requirement>", getFocusName());
@@ -2528,6 +2759,11 @@ public class ExplanationDialog extends JFrame {
     }
 
     private String getFocusName() {
+        if (isNativeFormat()) {
+            if (focusV2 == null) return "";
+            String n = SysmlV2Extractor.name(focusV2);
+            return n.isEmpty() ? "Unnamed " + SysmlV2Extractor.type(focusV2) : n;
+        }
         if (focusElement instanceof NamedElement) {
             String n = ((NamedElement) focusElement).getName();
             if (n != null && !n.isEmpty()) return n;
@@ -2537,6 +2773,13 @@ public class ExplanationDialog extends JFrame {
 
     /** Text über das ausgewählte Element, wie er der KI genannt wird. */
     private String buildFocusText() {
+        if (isNativeFormat()) {
+            if (focusV2 == null) return null;
+            Object owner = SysmlV2Extractor.owner(focusV2);
+            String ownerName = owner == null ? "root" : SysmlV2Extractor.name(owner);
+            return getFocusName() + " [type: " + SysmlV2Extractor.type(focusV2) + ", id: " + v2Id(focusV2)
+                    + ", owner: " + (ownerName.isEmpty() ? "root" : ownerName) + "]";
+        }
         if (focusElement == null) return null;
         String owner = focusElement.getOwner() != null ? focusElement.getOwner().getHumanName() : "root";
         return getFocusName() + " [type: " + focusElement.getHumanType() + ", id: " + focusElement.getID()
