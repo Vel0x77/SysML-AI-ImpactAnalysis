@@ -51,6 +51,9 @@ public final class SysmlV2Reader {
     private static final Pattern FLOW = Pattern.compile("\\bflow\\b.*?\\bfrom\\s+" + REF + "\\s+to\\s+" + REF);
     private static final Pattern FIRST_THEN = Pattern.compile("\\bfirst\\s+" + REF + ".*?\\bthen\\s+" + REF);
     private static final Pattern DEPENDENCY = Pattern.compile("\\bdependency\\b.*?\\bfrom\\s+" + REF + "\\s+to\\s+" + REF);
+    /** Kurzformen, wie CATIA sie schreibt: "satisfy Anforderung;" im erfüllenden Element, "dependency A to B;". */
+    private static final Pattern SATISFY_SHORT = Pattern.compile("\\bsatisfy\\s+(?:requirement\\s+)?" + REF + "\\s*(?:;|$)");
+    private static final Pattern DEPENDENCY_SHORT = Pattern.compile("\\bdependency\\s+" + REF + "\\s+to\\s+" + REF);
     private static final Pattern SPECIALIZES = Pattern.compile("(?::>>|:>|\\bspecializes\\b|\\bsubsets\\b|\\bredefines\\b)\\s*~?" + REF);
     private static final Pattern TYPED = Pattern.compile("(?<![:>])\\s:\\s*(?![:>])~?" + REF);
     /** Wörter, die nach einem Schlüsselwort stehen können, aber kein Name sind. */
@@ -157,6 +160,7 @@ public final class SysmlV2Reader {
     private static void relations(String s, String self, List<String[]> pending, String scopeId) {
         Matcher m;
         if ((m = SATISFY.matcher(s)).find()) pending.add(new String[]{"Satisfy", m.group(2).trim(), m.group(1).trim(), scopeId});
+        else if ((m = SATISFY_SHORT.matcher(s)).find()) pending.add(new String[]{"Satisfy", self, m.group(1).trim(), scopeId});
         else if ((m = VERIFY.matcher(s)).find()) pending.add(new String[]{"Verify", self, m.group(1), scopeId});
         if ((m = ALLOCATE.matcher(s)).find()) pending.add(new String[]{"Allocate", m.group(1), m.group(2), scopeId});
         if ((m = CONNECT.matcher(s)).find()) pending.add(new String[]{"Connector", m.group(1), m.group(2), scopeId});
@@ -164,6 +168,8 @@ public final class SysmlV2Reader {
         if ((m = FLOW.matcher(s)).find()) pending.add(new String[]{"Item Flow", m.group(1), m.group(2), scopeId});
         if ((m = FIRST_THEN.matcher(s)).find()) pending.add(new String[]{s.contains("transition") ? "Transition" : "Succession", m.group(1), m.group(2), scopeId});
         if ((m = DEPENDENCY.matcher(s)).find()) {
+            pending.add(new String[]{"Dependency", m.group(1), m.group(2), scopeId});
+        } else if ((m = DEPENDENCY_SHORT.matcher(s)).find()) {
             pending.add(new String[]{"Dependency", m.group(1), m.group(2), scopeId});
         }
     }
